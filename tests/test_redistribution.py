@@ -377,3 +377,118 @@ def test_redistribution_skips_rejected_pair_keys(sim_date: date) -> None:
         transfer_limits(),
     )
     assert suppressed == []
+
+
+def test_redistribution_rejecting_one_batch_suppresses_entire_lane(sim_date: date) -> None:
+    """Rejection key omits batch_id so a second batch on the same lane is also suppressed."""
+    clock = FixedClock(sim_date, DEPARTURE_HOUR)
+    fac_a = _fac("FAC-A", 17.40, 78.50)
+    fac_b = _fac("FAC-B", 17.50, 78.50)
+    med = _med("MED-X", lead=5)
+    batches = [
+        StockBatch(
+            id="B-A",
+            facility_id="FAC-A",
+            medicine_id="MED-X",
+            batch_number="LA",
+            quantity=2,
+            expiry_date=sim_date + timedelta(days=100),
+        ),
+        StockBatch(
+            id="B-B-1",
+            facility_id="FAC-B",
+            medicine_id="MED-X",
+            batch_number="LB1",
+            quantity=50,
+            expiry_date=sim_date + timedelta(days=40),
+        ),
+        StockBatch(
+            id="B-B-2",
+            facility_id="FAC-B",
+            medicine_id="MED-X",
+            batch_number="LB2",
+            quantity=50,
+            expiry_date=sim_date + timedelta(days=200),
+        ),
+    ]
+    forecasts = {
+        ("FAC-A", "MED-X"): _fc("FAC-A", "MED-X", 2, 1.5, sim_date),
+        ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 100, 0.5, sim_date),
+    }
+    first = propose_transfers(
+        [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+    )
+    assert len(first) == 1
+    assert first[0].batch_id == "B-B-1"
+    assert first[0].pair_key == "MED-X:FAC-B->FAC-A"
+
+    after_reject = propose_transfers(
+        [fac_a, fac_b],
+        [med],
+        batches,
+        forecasts,
+        [],
+        {first[0].pair_key},
+        clock,
+        transfer_limits(),
+    )
+    assert after_reject == []
+
+
+def test_redistribution_allows_same_day_emergency_when_zero_stock(sim_date: date) -> None:
+    """Zero usable stock permits same-day emergency transfer; non-zero keeps strict rule."""
+    clock = FixedClock(sim_date, DEPARTURE_HOUR)
+    fac_a = _fac("FAC-A", 17.40, 78.50)
+    fac_b = _fac("FAC-B", 17.50, 78.50)
+    med = _med("MED-X", lead=5)
+    batches = [
+        StockBatch(
+            id="B-B",
+            facility_id="FAC-B",
+            medicine_id="MED-X",
+            batch_number="LB",
+            quantity=80,
+            expiry_date=sim_date + timedelta(days=120),
+        ),
+    ]
+    forecasts = {
+        ("FAC-A", "MED-X"): _fc("FAC-A", "MED-X", 0, 2.0, sim_date),
+        ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 80, 0.5, sim_date),
+    }
+    props = propose_transfers(
+        [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+    )
+    assert len(props) == 1
+    assert props[0].is_emergency is True
+    assert props[0].arrival_date == sim_date
+    assert "[EMERGENCY]" in props[0].rationale
+
+    # Non-zero stock where transit takes >1 day (next-day arrival >= stockout_date) stays blocked.
+    fac_far_day = _fac("FAC-C", 18.45, 78.50)
+    # ~117 km -> 2.6h (same day); 1 unit at 2/day -> stockout_date == sim_date.
+    # Non-zero stock enforces strict arrival < stockout_date, so it stays blocked.
+    forecasts_half = {
+        ("FAC-A", "MED-X"): _fc("FAC-A", "MED-X", 1, 2.0, sim_date),
+        ("FAC-C", "MED-X"): _fc("FAC-C", "MED-X", 80, 0.5, sim_date),
+    }
+    batches_c = [
+        StockBatch(
+            id="B-C",
+            facility_id="FAC-C",
+            medicine_id="MED-X",
+            batch_number="LC",
+            quantity=80,
+            expiry_date=sim_date + timedelta(days=120),
+        )
+    ]
+    blocked = propose_transfers(
+        [fac_a, fac_far_day],
+        [med],
+        batches_c,
+        forecasts_half,
+        [],
+        set(),
+        clock,
+        transfer_limits(),
+    )
+    assert blocked == []

@@ -269,6 +269,7 @@ class TransferProposal(_Model):
         pair_key: Identity used to stop a rejected move being re-proposed.
         created_at: When the proposal was created.
         audits: Decisions recorded against it.
+        is_emergency: True when receiver already had zero usable stock.
     """
 
     id: str
@@ -288,6 +289,7 @@ class TransferProposal(_Model):
     pair_key: str
     created_at: datetime
     audits: list[AuditEntry] = Field(default_factory=list)
+    is_emergency: bool = False
 
 
 class ProcurementRecommendation(_Model):

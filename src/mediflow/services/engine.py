@@ -90,6 +90,7 @@ class SupplyEngine:
         self._p_params = p_params or procurement_params()
         self._cache_lock = threading.RLock()
         self._cached: NetworkSnapshot | None = None
+        self._approved_wastage: dict[str, int] = {}
 
     def snapshot(self) -> NetworkSnapshot:
         """Return the cached network snapshot, recomputing only if data version changed."""
@@ -154,7 +155,7 @@ class SupplyEngine:
             as_of=as_of,
             facilities=facilities,
             medicines=medicines,
-            batches=batches,
+            expiry=expiry,
             forecasts=forecasts,
             proposals=merged_proposals,
         )
@@ -174,19 +175,18 @@ class SupplyEngine:
         as_of: date,
         facilities: list[Facility],
         medicines: list[Medicine],
-        batches: list[StockBatch],
+        expiry: list[ExpiryAssessment],
         forecasts: dict[tuple[str, str], ItemForecast],
         proposals: list[TransferProposal],
     ) -> DashboardSummary:
         """Aggregate network KPIs for the coordinator overview."""
         med_values = {med.id: med.unit_value for med in medicines}
-        batch_expiry = {batch.id: batch.expiry_date for batch in batches}
+        batch_at_risk = {item.batch_id: item.at_risk_quantity for item in expiry}
 
         critical_items = sum(1 for fc in forecasts.values() if fc.risk == RiskLevel.CRITICAL)
         high_items = sum(1 for fc in forecasts.values() if fc.risk == RiskLevel.HIGH)
 
         covered_at_risk: set[tuple[str, str]] = set()
-        approved_count = 0
         open_count = 0
         wastage_units = 0
         wastage_value = 0.0
@@ -194,26 +194,32 @@ class SupplyEngine:
         for prop in proposals:
             if prop.status == TransferStatus.PENDING_APPROVAL:
                 open_count += 1
+                available_risk = batch_at_risk.get(prop.batch_id, 0)
+                avoided = min(prop.quantity, available_risk)
+                batch_at_risk[prop.batch_id] = max(0, available_risk - avoided)
             elif prop.status == TransferStatus.APPROVED:
-                approved_count += 1
+                avoided = self._approved_wastage.get(prop.id, 0)
+            else:
+                continue
 
-            if prop.status in {TransferStatus.PENDING_APPROVAL, TransferStatus.APPROVED}:
-                key = (prop.receiver_facility_id, prop.medicine_id)
-                fc = forecasts.get(key)
-                if fc is not None and fc.risk in {RiskLevel.CRITICAL, RiskLevel.HIGH}:
+            wastage_units += avoided
+            wastage_value += avoided * med_values.get(prop.medicine_id, 0.0)
+
+            key = (prop.receiver_facility_id, prop.medicine_id)
+            fc = forecasts.get(key)
+            if fc is not None and fc.risk in {RiskLevel.CRITICAL, RiskLevel.HIGH}:
+                arrives_in_time = (
+                    fc.stockout_date is not None and prop.arrival_date < fc.stockout_date
+                ) or (prop.is_emergency and prop.arrival_date == as_of)
+                if arrives_in_time:
                     covered_at_risk.add(key)
-
-                exp = batch_expiry.get(prop.batch_id, prop.expiry_date)
-                if (exp - as_of).days <= self._e_params.watch_days:
-                    wastage_units += prop.quantity
-                    wastage_value += prop.quantity * med_values.get(prop.medicine_id, 0.0)
 
         return DashboardSummary(
             as_of=as_of,
             items_at_risk=critical_items + high_items,
             critical_items=critical_items,
             high_items=high_items,
-            stockouts_prevented=len(covered_at_risk) + approved_count,
+            stockouts_prevented=len(covered_at_risk),
             wastage_avoided_units=wastage_units,
             wastage_avoided_value=round(wastage_value, 2),
             open_proposals=open_count,
@@ -321,7 +327,13 @@ class SupplyEngine:
 
     def approve_transfer(self, proposal_id: str, reviewer: str, reason: str) -> TransferProposal:
         """Approve a pending transfer, deduct donor batch stock, and record inbound transit."""
+        snap = self.snapshot()
         proposal = self._locate_pending_proposal(proposal_id)
+        batch_risk = next(
+            (e.at_risk_quantity for e in snap.expiry if e.batch_id == proposal.batch_id),
+            0,
+        )
+        self._approved_wastage[proposal.id] = min(proposal.quantity, batch_risk)
         self._repo.deduct_batch(proposal.batch_id, proposal.quantity)
         self._repo.add_inbound(
             InboundOrder(

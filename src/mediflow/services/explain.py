@@ -257,8 +257,9 @@ def _build_drivers(
             f"Consumption shows a {direction} trend of {forecast.trend_per_day:+.3f} units/day."
         )
     if best_transfer is not None:
+        prefix = "Emergency same-day relief" if best_transfer.is_emergency else "Fastest relief"
         drivers.append(
-            f"Fastest relief: transfer {transfer_qty} units (lot from "
+            f"{prefix}: transfer {transfer_qty} units (lot from "
             f"{best_transfer.donor_facility_id}, arriving "
             f"{best_transfer.arrival_date.isoformat()}, score {best_transfer.score:.1f}/100)."
         )
@@ -306,14 +307,16 @@ def _compose_narrative(
         )
 
     if action == RecommendedAction.TRANSFER and best_transfer is not None:
+        emerg = "emergency same-day " if best_transfer.is_emergency else ""
         parts.append(
-            f"Best action is TRANSFER: move {transfer_qty} units from "
+            f"Best action is TRANSFER: approve {emerg}move of {transfer_qty} units from "
             f"{best_transfer.donor_facility_id} (arrives "
             f"{best_transfer.arrival_date.isoformat()}) to bridge coverage immediately."
         )
     elif action == RecommendedAction.BOTH and best_transfer is not None and procurement is not None:
+        emerg = "emergency same-day " if best_transfer.is_emergency else ""
         parts.append(
-            f"Best action is BOTH: approve transfer of {transfer_qty} units from "
+            f"Best action is BOTH: approve {emerg}transfer of {transfer_qty} units from "
             f"{best_transfer.donor_facility_id} (arrives "
             f"{best_transfer.arrival_date.isoformat()}) for immediate relief, and order "
             f"{procurement.order_quantity} units by {procurement.order_by.isoformat()} "

@@ -174,6 +174,23 @@ def test_explainer_covers_transfer_only_and_both_and_monitor_paths(
     assert transfer_only.recommended_action == RecommendedAction.TRANSFER
     assert "Demand spike detected" in " ".join(transfer_only.drivers)
 
+    emergency_prop = prop.model_copy(update={"is_emergency": True})
+    emergency_insight = build_insight(
+        facility=fac_a,
+        medicine=med_x,
+        forecast=fc.model_copy(update={"usable_stock": 0, "days_to_stockout": 0.0}),
+        all_forecasts={("FAC-A", "MED-X"): fc},
+        facilities=[fac_a, fac_b],
+        batches=[],
+        proposals=[emergency_prop],
+        procurement=None,
+        as_of=sim_date,
+        limits=transfer_limits(),
+        settings=settings_factory(gemini_api_key=None),
+    )
+    assert "emergency same-day" in emergency_insight.explanation.lower()
+    assert any("Emergency same-day" in d for d in emergency_insight.drivers)
+
     both = build_insight(
         facility=fac_a,
         medicine=med_x,

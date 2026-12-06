@@ -81,6 +81,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full layered details and Bi
 - **Offline-First:** Deterministic rule-based explainer produces plain-language rationales, quantitative drivers, affected peer facilities, transfer block reasons, and a 30-day projection curve.
 - **Optional Gemini Enhancement:** When `GEMINI_API_KEY` is configured in `.env`, rewrites the narrative naturally via Gemini REST API (`2.5s` timeout) using only non-PII aggregate numbers. Any failure or timeout silently falls back to the deterministic text.
 
+### Dashboard KPI Definitions
+- **Items at Risk (`items_at_risk`):** Count of `(facility, medicine)` pairs whose forecast risk is `CRITICAL` or `HIGH`.
+- **Stockouts Prevented (`stockouts_prevented`):** Count of distinct `CRITICAL` or `HIGH` `(receiver, medicine)` pairs covered by at least one `PENDING_APPROVAL` or `APPROVED` proposal arriving strictly before `stockout_date` (or same-day for emergency zero-stock cases). Always satisfies `stockouts_prevented <= items_at_risk`.
+- **Wastage Avoided (`wastage_avoided_units` / `wastage_avoided_value`):** Sum across `PENDING_APPROVAL` and `APPROVED` proposals of `min(proposal.quantity, batch_at_risk_quantity)` from FEFO `ExpiryAssessment`, capped per donor batch so locally consumable stock is never counted.
+- **Open Proposals (`open_proposals`):** Count of proposals currently in `PENDING_APPROVAL`.
+
 ---
 
 ## Demo Scenario Walkthrough

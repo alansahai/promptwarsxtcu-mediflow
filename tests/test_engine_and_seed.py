@@ -112,3 +112,48 @@ def test_story_overrides_exercise_sparse_zero_and_near_expiry(
         if e.facility_id == "FAC-05" and e.medicine_id == "MED-OXYT" and e.days_to_expiry <= 20
     ]
     assert len(near_exp) >= 1
+
+
+def test_demo_kpis_are_consistent_and_avoid_double_counting(
+    seeded_engine: SupplyEngine,
+) -> None:
+    """KPIs count real expiry overlap and distinct covered at-risk pairs <= items_at_risk."""
+    snap = seeded_engine.snapshot()
+    summary = snap.summary
+    assert summary.stockouts_prevented <= summary.items_at_risk
+
+    exp_at_risk = {e.batch_id: e.at_risk_quantity for e in snap.expiry}
+    total_batch_risk = sum(exp_at_risk.values())
+    assert 0 < summary.wastage_avoided_units <= total_batch_risk
+    assert summary.wastage_avoided_units < 200  # Previously overstated at 315
+
+    # Every counted stockout_prevented pair must have a covering proposal arriving before stockout.
+    covered_pairs = {
+        (p.receiver_facility_id, p.medicine_id)
+        for p in snap.proposals
+        if p.status in {TransferStatus.PENDING_APPROVAL, TransferStatus.APPROVED}
+        and snap.forecasts[(p.receiver_facility_id, p.medicine_id)].risk
+        in {RiskLevel.CRITICAL, RiskLevel.HIGH}
+        and (
+            (
+                snap.forecasts[(p.receiver_facility_id, p.medicine_id)].stockout_date is not None
+                and p.arrival_date
+                < snap.forecasts[(p.receiver_facility_id, p.medicine_id)].stockout_date
+            )
+            or (p.is_emergency and p.arrival_date == snap.as_of)
+        )
+    }
+    assert summary.stockouts_prevented == len(covered_pairs)
+
+    # Approving one proposal must not inflate stockouts_prevented above items_at_risk.
+    first = snap.proposals[0]
+    seeded_engine.approve_transfer(first.id, "Dr. Priya Nair", "Approve check")
+    after_approve = seeded_engine.get_dashboard_summary()
+    assert after_approve.stockouts_prevented <= after_approve.items_at_risk
+
+    # Rejecting an active proposal drops stockouts_prevented when no replacement lane covers it.
+    remaining = seeded_engine.list_proposals(status=TransferStatus.PENDING_APPROVAL)
+    if remaining:
+        seeded_engine.reject_transfer(remaining[0].id, "Dr. Priya Nair", "Reject check")
+        after_reject = seeded_engine.get_dashboard_summary()
+        assert after_reject.stockouts_prevented <= after_reject.items_at_risk

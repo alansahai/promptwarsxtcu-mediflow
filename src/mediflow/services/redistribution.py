@@ -90,7 +90,7 @@ def propose_transfers(
             )
             if best is None:
                 break
-            score, batch, qty, dist_km, hours, arrival_date = best
+            score, batch, qty, dist_km, hours, arrival_date, is_emergency = best
             trips += 1
             batch_rem[batch.id] -= qty
             donor_exportable[(batch.facility_id, medicine_id)] -= qty
@@ -109,6 +109,7 @@ def propose_transfers(
                     trip_idx=trips,
                     receiver_fc=receiver_fc,
                     clock=clock,
+                    is_emergency=is_emergency,
                 )
             )
 
@@ -198,11 +199,11 @@ def _pick_best_batch(
     rejected_pairs: set[str],
     clock: Clock,
     limits: TransferLimits,
-) -> tuple[float, StockBatch, int, float, float, date] | None:
+) -> tuple[float, StockBatch, int, float, float, date, bool] | None:
     """Select the highest-scoring eligible donor batch for one trip."""
     as_of = clock.today()
     best_rank: tuple[float, float, date, str] | None = None
-    best_result: tuple[float, StockBatch, int, float, float, date] | None = None
+    best_result: tuple[float, StockBatch, int, float, float, date, bool] | None = None
 
     for batch in donor_batches:
         if batch.facility_id == receiver_fac.id:
@@ -212,7 +213,7 @@ def _pick_best_batch(
         if available_batch <= 0 or available_donor <= 0:
             continue
 
-        pair_key = _pair_key(batch.medicine_id, batch.facility_id, receiver_fac.id, batch.id)
+        pair_key = _pair_key(batch.medicine_id, batch.facility_id, receiver_fac.id)
         if pair_key in rejected_pairs:
             continue
 
@@ -223,7 +224,10 @@ def _pick_best_batch(
 
         hours = estimate_transit_hours(dist_km, limits)
         arrival_date = (clock.now() + timedelta(hours=hours)).date()
-        if receiver_fc.stockout_date is None or arrival_date >= receiver_fc.stockout_date:
+        if receiver_fc.stockout_date is None:
+            continue
+        is_emergency = receiver_fc.usable_stock == 0 and arrival_date == as_of
+        if not is_emergency and arrival_date >= receiver_fc.stockout_date:
             continue
 
         qty = _usable_transfer_quantity(
@@ -248,7 +252,7 @@ def _pick_best_batch(
         rank = (score, -dist_km, batch.expiry_date, batch.id)
         if best_rank is None or (score, -dist_km) > (best_rank[0], best_rank[1]):
             best_rank = rank
-            best_result = (score, batch, qty, dist_km, hours, arrival_date)
+            best_result = (score, batch, qty, dist_km, hours, arrival_date, is_emergency)
 
     return best_result
 
@@ -299,9 +303,9 @@ def _score_candidate(
     return round(100.0 * raw, 2)
 
 
-def _pair_key(medicine_id: str, donor_id: str, receiver_id: str, batch_id: str) -> str:
-    """Build deterministic pair key used to suppress re-proposal after rejection."""
-    return f"{medicine_id}:{donor_id}->{receiver_id}:{batch_id}"
+def _pair_key(medicine_id: str, donor_id: str, receiver_id: str) -> str:
+    """Build deterministic lane key used to suppress re-proposal after rejection."""
+    return f"{medicine_id}:{donor_id}->{receiver_id}"
 
 
 def _make_proposal(
@@ -316,6 +320,7 @@ def _make_proposal(
     trip_idx: int,
     receiver_fc: ItemForecast,
     clock: Clock,
+    is_emergency: bool = False,
 ) -> TransferProposal:
     """Assemble a validated TransferProposal domain object."""
     med_slug = medicine.id.removeprefix("MED-")
@@ -324,13 +329,20 @@ def _make_proposal(
     lot_slug = batch.id.split("-")[-1]
     prop_id = f"PROP-{med_slug}-{donor_slug}-{recv_slug}-{lot_slug}-{trip_idx}".upper()
     days_left = receiver_fc.days_to_stockout
-    rationale = (
-        f"Move {qty} units of {medicine.name} from {batch.facility_id} (lot {batch.batch_number}, "
-        f"exp {batch.expiry_date.isoformat()}) to {receiver_id} ({dist_km:.1f} km, "
-        f"{hours:.1f}h transit) before stockout in {days_left:.1f}d."
-        if days_left is not None
-        else f"Move {qty} units from {batch.facility_id} to {receiver_id}."
-    )
+    if is_emergency:
+        rationale = (
+            f"[EMERGENCY] Same-day transfer: move {qty} units of {medicine.name} from "
+            f"{batch.facility_id} (lot {batch.batch_number}, exp {batch.expiry_date.isoformat()}) "
+            f"to {receiver_id} ({dist_km:.1f} km, {hours:.1f}h transit) while usable stock is 0."
+        )
+    elif days_left is not None:
+        rationale = (
+            f"Move {qty} units of {medicine.name} from {batch.facility_id} "
+            f"(lot {batch.batch_number}, exp {batch.expiry_date.isoformat()}) to {receiver_id} "
+            f"({dist_km:.1f} km, {hours:.1f}h transit) before stockout in {days_left:.1f}d."
+        )
+    else:
+        rationale = f"Move {qty} units from {batch.facility_id} to {receiver_id}."
     return TransferProposal(
         id=prop_id,
         medicine_id=medicine.id,
@@ -346,7 +358,8 @@ def _make_proposal(
         score=score,
         status=TransferStatus.PENDING_APPROVAL,
         rationale=rationale,
-        pair_key=_pair_key(medicine.id, batch.facility_id, receiver_id, batch.id),
+        pair_key=_pair_key(medicine.id, batch.facility_id, receiver_id),
         created_at=clock.now(),
         audits=[],
+        is_emergency=is_emergency,
     )
