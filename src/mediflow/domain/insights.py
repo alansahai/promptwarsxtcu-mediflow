@@ -49,6 +49,12 @@ class Insight(_Model):
     block_reason: str | None = None
 
 
+_ADDRESSABLE_DESC = (
+    "At-risk items with a pending or approved action that covers demand through "
+    "the replenishment lead time. Not yet executed."
+)
+
+
 class DashboardSummary(_Model):
     """Region-wide indicators for the coordinator's home view."""
 
@@ -56,7 +62,8 @@ class DashboardSummary(_Model):
     items_at_risk: int = Field(ge=0)
     critical_items: int = Field(ge=0)
     high_items: int = Field(ge=0)
-    stockouts_prevented: int = Field(ge=0)
+    stockouts_addressable: int = Field(ge=0, description=_ADDRESSABLE_DESC)
+    stockouts_prevented: int = Field(ge=0, description=_ADDRESSABLE_DESC)
     wastage_avoided_units: int = Field(ge=0)
     wastage_avoided_value: float = Field(ge=0)
     open_proposals: int = Field(ge=0)

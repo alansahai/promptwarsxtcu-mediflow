@@ -113,7 +113,15 @@ class SupplyEngine:
             facilities, medicines, forecasts, pending, inbound, as_of, self._p_params
         )
         summary = build_dashboard_summary(
-            version, as_of, facilities, medicines, expiry, forecasts, merged, self._approved_wastage
+            version,
+            as_of,
+            facilities,
+            medicines,
+            expiry,
+            forecasts,
+            merged,
+            procurement,
+            self._approved_wastage,
         )
         return NetworkSnapshot(version, as_of, forecasts, expiry, merged, procurement, summary)
 

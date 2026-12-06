@@ -12,6 +12,8 @@ def test_all_read_endpoints_and_ui_load(client: TestClient) -> None:
     assert 'id="forecast-more"' in html
     assert 'id="expiry-more"' in html
     assert 'id="procurement-more"' in html
+    assert "Stockouts Addressable" in html
+    assert "Not yet executed." in html
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/api.js").status_code == 200
     assert client.get("/static/render.js").status_code == 200
@@ -55,6 +57,7 @@ def test_all_read_endpoints_and_ui_load(client: TestClient) -> None:
 
     summary = client.get("/api/v1/dashboard/summary").json()
     assert summary["items_at_risk"] >= 1
+    assert summary["stockouts_addressable"] <= summary["items_at_risk"]
     assert summary["open_proposals"] >= 1
 
 

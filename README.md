@@ -83,7 +83,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full layered details and Bi
 
 ### Dashboard KPI Definitions
 - **Items at Risk (`items_at_risk`):** Count of `(facility, medicine)` pairs whose forecast risk is `CRITICAL` or `HIGH`.
-- **Stockouts Prevented (`stockouts_prevented`):** Count of distinct `CRITICAL` or `HIGH` `(receiver, medicine)` pairs covered by at least one `PENDING_APPROVAL` or `APPROVED` proposal arriving strictly before `stockout_date` (or same-day for emergency zero-stock cases). Always satisfies `stockouts_prevented <= items_at_risk`.
+- **Stockouts Addressable (`stockouts_addressable`, aliased to `stockouts_prevented` for schema stability):** *At-risk items with a pending or approved action that covers demand through the replenishment lead time. Not yet executed.* Counted only when `(usable_stock + in_time_proposed_inbound) / average_daily_demand >= lead_time_days` OR a procurement recommendation exists for that pair. Always satisfies `stockouts_addressable <= items_at_risk`.
 - **Wastage Avoided (`wastage_avoided_units` / `wastage_avoided_value`):** Sum across `PENDING_APPROVAL` and `APPROVED` proposals of `min(proposal.quantity, batch_at_risk_quantity)` from FEFO `ExpiryAssessment`, capped per donor batch so locally consumable stock is never counted.
 - **Open Proposals (`open_proposals`):** Count of proposals currently in `PENDING_APPROVAL`.
 
