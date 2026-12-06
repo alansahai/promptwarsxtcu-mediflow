@@ -1,0 +1,23 @@
+.PHONY: install run test lint format typecheck check
+
+install:
+	python -m pip install -e ".[dev]"
+
+run:
+	python -m uvicorn mediflow.main:app --host 127.0.0.1 --port 8000
+
+test:
+	python -m pytest --cov
+
+lint:
+	python -m ruff check .
+	python -m ruff format --check .
+
+format:
+	python -m ruff format .
+	python -m ruff check --fix .
+
+typecheck:
+	python -m mypy
+
+check: lint typecheck test
