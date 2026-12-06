@@ -7,7 +7,7 @@ Live checklist for the build. Another session can resume from the first item tha
 - [x] 1. Scaffold — `pyproject.toml`, `Makefile`, `.gitignore`, `.env.example`, package layout
 - [x] 2. Domain and config — models, enums, clock, exceptions, all thresholds in `config.py`
 - [x] 3. Data — complete `seed.py` (demo scenario + seeded network) and proposal state in `repository.py`
-- [ ] 4. Services — forecast, expiry, redistribution, procurement, explainer, engine
+- [x] 4. Services — forecast, expiry, redistribution, procurement, explainer, engine
 - [ ] 5. API — versioned routes, validation, security headers, rate limit, body limit, gzip, cache
 - [ ] 6. Web UI — dashboard, heatmap, tables, approvals, spike control, explanation drawer & chart
 - [ ] 7. Tests — service units, demo scenario, API contract, validation, rate limit (90%+ coverage)
@@ -24,4 +24,4 @@ Live checklist for the build. Another session can resume from the first item tha
 
 ## Next
 
-Implement Milestone 4 (`services/`): forecasting, expiry, redistribution, procurement, explain, and engine.
+Implement Milestone 5 (`api/` and `main.py`): REST routes under `/api/v1`, validation, security headers, rate limiting, gzip, and error mapping.
