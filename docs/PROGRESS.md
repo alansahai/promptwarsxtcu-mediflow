@@ -9,7 +9,7 @@ Live checklist for the build. Another session can resume from the first item tha
 - [x] 3. Data — complete `seed.py` (demo scenario + seeded network) and proposal state in `repository.py`
 - [x] 4. Services — forecast, expiry, redistribution, procurement, explainer, engine
 - [x] 5. API — versioned routes, validation, security headers, rate limit, body limit, gzip, cache
-- [ ] 6. Web UI — dashboard, heatmap, tables, approvals, spike control, explanation drawer & chart
+- [x] 6. Web UI — dashboard, heatmap, tables, approvals, spike control, explanation drawer & chart
 - [ ] 7. Tests — service units, demo scenario, API contract, validation, rate limit (90%+ coverage)
 - [ ] 8. Docs and CI — README, architecture, GitHub Actions
 - [ ] 9. Verification — ruff, mypy, pytest --cov, live endpoint sweep, UI demo check
@@ -24,4 +24,4 @@ Live checklist for the build. Another session can resume from the first item tha
 
 ## Next
 
-Implement Milestone 6 (`web/`): responsive, accessible offline UI with KPIs, risk heatmap, tables, transfer approval flow, spike simulation, and explanation drawer with stock-projection chart.
+Implement Milestone 7 (`tests/`): comprehensive unit, edge-case, demo-scenario, API contract, validation, and rate-limit tests with >=90% coverage.
