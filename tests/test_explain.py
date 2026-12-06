@@ -5,6 +5,8 @@ import json
 import urllib.error
 from datetime import timedelta
 
+import pytest
+
 from mediflow.config import DEPARTURE_HOUR, transfer_limits
 from mediflow.domain.clock import FixedClock
 from mediflow.domain.models import (
@@ -317,3 +319,40 @@ def test_explainer_falls_back_silently_on_gemini_error_or_oversized_text(
         settings=settings_factory(gemini_api_key="test-key-not-real"),
     )
     assert insight_2.explanation_source == "deterministic"
+
+
+@pytest.mark.parametrize(
+    "raw_body",
+    [
+        b"not-valid-json",
+        b"{}",
+        b'{"candidates": []}',
+        b'{"candidates": [{"content": {"parts": [{"text": "   "}]}}]}',
+    ],
+)
+def test_explainer_falls_back_on_malformed_or_empty_gemini_json(
+    monkeypatch, sim_date, settings_factory, raw_body: bytes
+) -> None:
+    """Malformed JSON or empty Gemini candidate blocks silently fall back."""
+    fac_a, _, med_x, fc, batches = _sample_inputs(sim_date)
+
+    def fake_urlopen(_req, timeout=0):
+        _ = timeout
+        return _FakeHttpResponse(raw_body)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    insight = build_insight(
+        facility=fac_a,
+        medicine=med_x,
+        forecast=fc,
+        all_forecasts={("FAC-A", "MED-X"): fc},
+        facilities=[fac_a],
+        batches=batches,
+        proposals=[],
+        procurement=None,
+        as_of=sim_date,
+        limits=transfer_limits(),
+        settings=settings_factory(gemini_api_key="test-key-not-real"),
+    )
+    assert insight.explanation_source == "deterministic"
+    assert "FAC-A" in insight.explanation

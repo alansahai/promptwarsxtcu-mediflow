@@ -8,6 +8,10 @@ from mediflow.main import create_app
 def test_all_read_endpoints_and_ui_load(client: TestClient) -> None:
     """Every GET endpoint and root HTML/static assets respond 200 with expected structure."""
     assert client.get("/").status_code == 200
+    html = client.get("/").text
+    assert 'id="forecast-more"' in html
+    assert 'id="expiry-more"' in html
+    assert 'id="procurement-more"' in html
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/api.js").status_code == 200
     assert client.get("/static/render.js").status_code == 200

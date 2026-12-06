@@ -5,14 +5,14 @@ Live checklist for the build. Another session can resume from the first item tha
 ## Milestones
 
 - [x] 1. Scaffold — `pyproject.toml`, `Makefile`, `.gitignore`, `.env.example`, package layout
-- [x] 2. Domain and config — models, enums, clock, exceptions, all thresholds in `config.py`
-- [x] 3. Data — complete `seed.py` (demo scenario + seeded network) and proposal state in `repository.py`
-- [x] 4. Services — forecast, expiry, redistribution, procurement, explainer, engine
-- [x] 5. API — versioned routes, validation, security headers, rate limit, body limit, gzip, cache
-- [x] 6. Web UI — dashboard, heatmap, tables, approvals, spike control, explanation drawer & chart
-- [x] 7. Tests — service units, demo scenario, API contract, validation, rate limit (90%+ coverage)
-- [x] 8. Docs and CI — README, architecture, GitHub Actions
-- [x] 9. Verification — ruff, mypy, pytest --cov, live endpoint sweep, UI demo check
+- [x] 2. Domain and config — models, enums, clock, exceptions, all constants in `config/`
+- [x] 3. Data — deterministic demo scenario + seeded network, interface + in-memory repository
+- [x] 4. Services — forecast, expiry, redistribution, procurement, explainer, summary, engine
+- [x] 5. API — versioned routes, generic pagination, validation, security headers, rate limit, body limit, gzip
+- [x] 6. Web UI — modular ES/CSS dashboard, heatmap, tables with Show more, approvals, spike control, drawer & SVG chart
+- [x] 7. Tests — 53 unit, edge-case, demo-scenario, API contract, validation, and rate-limit tests (98% coverage)
+- [x] 8. Docs and CI — README (with KPI definitions, assumptions, limitations), architecture, GitHub Actions + `scripts/check_function_length.py`
+- [x] 9. Verification — ruff, mypy (`src`), function-length check (0 >30-line functions), pytest --cov, live endpoint sweep
 
 ## Decisions already locked
 
@@ -21,7 +21,8 @@ Live checklist for the build. Another session can resume from the first item tha
 - Forecasting is weighted moving average + damped linear trend + weekday factor + spike detection.
 - Gemini is optional, called only for a single explanation, and never required.
 - State is in memory and resets when the process stops.
+- Every function in `src/` is enforced at `<= 30` lines via `scripts/check_function_length.py`.
 
 ## Next
 
-All milestones complete. Ready for demonstration.
+All milestones and post-audit fixes complete. Ready for submission.

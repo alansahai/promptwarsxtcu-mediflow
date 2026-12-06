@@ -139,8 +139,9 @@ Optional `.env` configuration (copy `.env.example` to `.env`):
 
 ```bash
 make lint       # ruff check . && ruff format --check .
-make typecheck  # mypy (strict mode on src)
-make test       # pytest --cov (41 tests, ~96% coverage)
+make typecheck  # mypy src (strict mode)
+make quality    # python scripts/check_function_length.py (0 functions > 30 lines)
+make test       # pytest --cov (53 tests, ~98% coverage)
 ```
 
 ---
@@ -155,10 +156,18 @@ make test       # pytest --cov (41 tests, ~96% coverage)
 
 ## Assumptions & Limitations
 
+### Explicit Assumptions
 - All stock, facilities, coordinates, and consumption history are simulated around a frozen date (`2026-12-06`) so demo metrics remain reproducible.
+- Spike simulation is capped at `14` days (`MAX_SPIKE_DAYS`) and `500` extra units/day (`MAX_SPIKE_UNITS_PER_DAY`).
+- Deterministic story overrides are injected onto the generated network so edge cases appear immediately on startup: `FAC-04` (`MED-INSU` critical shortage), `FAC-05` (`MED-OXYT` near-expiry lot), `FAC-06` (`MED-ADRN` 3-day sparse history), and `FAC-11` (`MED-ARTA` zero demand).
+- UI tables initially display `40` forecast rows and `15` expiry/procurement rows, with accessible **Show more** buttons (`aria-live` count updates) to expand all remaining rows.
+- `GEMINI_API_KEY` is read from the OS environment even when `.env` is absent; remote Gemini calls occur only when it is set, and **no PII is ever stored or sent**.
+
+### Known Limitations
 - State is held in an in-memory thread-safe repository and resets on process restart (no external database).
 - Transit times use great-circle Haversine distance (`45 km/h`, minimum `1.5h`) rather than live road routing.
-- Cold-chain compatibility and multi-stop vehicle routing are outside the current single-trip transfer model.
+- No cold-chain temperature constraints (e.g., refrigerated vehicle filtering for insulin/oxytocin).
+- Single-trip point-to-point routing only (no multi-stop milk-run consolidation).
 
 ## Future Work
 
