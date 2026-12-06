@@ -9,18 +9,18 @@ description = "AI medicine supply intelligence for a regional health facility ne
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi==0.115.6",
-    "pydantic==2.10.4",
-    "uvicorn==0.34.0",
+    "fastapi==0.115.5",
+    "pydantic==2.10.3",
+    "uvicorn==0.32.1",
 ]
 
 [project.optional-dependencies]
 dev = [
     "httpx==0.28.1",
-    "mypy==1.15.0",
-    "pytest==8.3.4",
-    "pytest-cov==6.0.0",
-    "ruff==0.9.6",
+    "mypy==2.4.1",
+    "pytest==9.0.2",
+    "pytest-cov==7.1.0",
+    "ruff==0.13.0",
 ]
 
 [tool.setuptools.packages.find]
