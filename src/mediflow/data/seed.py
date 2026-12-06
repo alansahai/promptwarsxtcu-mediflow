@@ -140,7 +140,16 @@ def _medicines() -> tuple[Medicine, ...]:
     Returns:
         Medicines in display order.
     """
-    return tuple(Medicine(**spec.__dict__) for spec in (*DEMO_MEDICINES, *ESSENTIAL_MEDICINES))
+    return tuple(
+        Medicine(
+            id=spec.id,
+            name=spec.name,
+            form=spec.form,
+            unit_value=spec.unit_value,
+            lead_time_days=spec.lead_time_days,
+        )
+        for spec in (*DEMO_MEDICINES, *ESSENTIAL_MEDICINES)
+    )
 
 
 def _demo_facilities() -> tuple[Facility, ...]:
