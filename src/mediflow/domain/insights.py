@@ -63,7 +63,6 @@ class DashboardSummary(_Model):
     critical_items: int = Field(ge=0)
     high_items: int = Field(ge=0)
     stockouts_addressable: int = Field(ge=0, description=_ADDRESSABLE_DESC)
-    stockouts_prevented: int = Field(ge=0, description=_ADDRESSABLE_DESC)
     wastage_avoided_units: int = Field(ge=0)
     wastage_avoided_value: float = Field(ge=0)
     open_proposals: int = Field(ge=0)

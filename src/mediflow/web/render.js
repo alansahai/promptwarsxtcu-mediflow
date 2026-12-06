@@ -17,9 +17,7 @@ export function renderHeader(summary) {
   byId("kpi-at-risk").textContent = String(summary.items_at_risk);
   byId("kpi-at-risk-sub").textContent =
     `${summary.critical_items} critical, ${summary.high_items} high`;
-  byId("kpi-addressable").textContent = String(
-    summary.stockouts_addressable ?? summary.stockouts_prevented
-  );
+  byId("kpi-addressable").textContent = String(summary.stockouts_addressable);
   byId("kpi-wastage-units").textContent = `${summary.wastage_avoided_units} units`;
   byId("kpi-wastage-value").textContent =
     `Value protected: ${summary.wastage_avoided_value.toFixed(2)}`;

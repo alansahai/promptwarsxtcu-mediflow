@@ -57,7 +57,6 @@ def _assemble_summary(
         critical_items=crit,
         high_items=high,
         stockouts_addressable=addressable,
-        stockouts_prevented=addressable,
         wastage_avoided_units=units,
         wastage_avoided_value=round(value, 2),
         open_proposals=open_cnt,

@@ -135,7 +135,6 @@ def test_demo_kpis_are_consistent_and_avoid_double_counting(
     """KPIs count real expiry overlap and distinct covered at-risk pairs <= items_at_risk."""
     snap = seeded_engine.snapshot()
     summary = snap.summary
-    assert summary.stockouts_addressable == summary.stockouts_prevented
     assert summary.stockouts_addressable <= summary.items_at_risk
 
     exp_at_risk = {e.batch_id: e.at_risk_quantity for e in snap.expiry}

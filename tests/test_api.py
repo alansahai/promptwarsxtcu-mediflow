@@ -56,6 +56,19 @@ def test_all_read_endpoints_and_ui_load(client: TestClient) -> None:
     assert len(insight["projection"]) == 31
 
     summary = client.get("/api/v1/dashboard/summary").json()
+    assert set(summary.keys()) == {
+        "as_of",
+        "items_at_risk",
+        "critical_items",
+        "high_items",
+        "stockouts_addressable",
+        "wastage_avoided_units",
+        "wastage_avoided_value",
+        "open_proposals",
+        "facilities",
+        "medicines",
+        "data_version",
+    }
     assert summary["items_at_risk"] >= 1
     assert summary["stockouts_addressable"] <= summary["items_at_risk"]
     assert summary["open_proposals"] >= 1
