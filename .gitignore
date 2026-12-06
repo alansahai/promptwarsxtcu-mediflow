@@ -18,4 +18,5 @@ coverage.xml
 .idea/
 .vscode/
 .vercel
+screenshots/
 *.log

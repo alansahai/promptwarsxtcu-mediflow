@@ -9,5 +9,6 @@ htmlcov
 tests
 scripts
 docs
+screenshots
 *.log
 __pycache__
