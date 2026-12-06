@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 
 from mediflow.config import (
+    MAX_SPIKE_DAYS,
     AppSettings,
     ExpiryParams,
     ForecastParams,
@@ -41,6 +42,7 @@ from mediflow.services.explain import build_insight
 from mediflow.services.forecasting import forecast_network
 from mediflow.services.procurement import plan_procurement
 from mediflow.services.redistribution import propose_transfers
+from mediflow.services.summary import build_dashboard_summary
 
 logger = logging.getLogger(__name__)
 
@@ -59,17 +61,7 @@ class NetworkSnapshot:
 
 
 class SupplyEngine:
-    """Coordinates forecasting, expiry, redistribution, procurement, and decisions.
-
-    Args:
-        repo: Backing repository.
-        clock: Simulation clock.
-        settings: Runtime settings (Gemini key, timeouts, etc.).
-        f_params: Forecast parameters.
-        e_params: Expiry parameters.
-        t_limits: Transfer limits and scoring weights.
-        p_params: Procurement parameters.
-    """
+    """Coordinates forecasting, expiry, redistribution, procurement, and decisions."""
 
     def __init__(
         self,
@@ -81,6 +73,7 @@ class SupplyEngine:
         t_limits: TransferLimits | None = None,
         p_params: ProcurementParams | None = None,
     ) -> None:
+        """Initialise engine dependencies, frozen tuning parameters, and snapshot cache."""
         self._repo = repo
         self._clock = clock
         self._settings = settings
@@ -108,125 +101,45 @@ class SupplyEngine:
         facilities = self._repo.list_facilities()
         medicines = self._repo.list_medicines()
         batches = self._repo.list_batches()
-        consumption = self._repo.list_consumption()
         inbound = self._repo.list_inbound()
-        rejected_pairs = self._repo.list_rejected_pairs()
-        decided = self._repo.list_decided_proposals()
-
         forecasts = forecast_network(
-            facilities=facilities,
-            medicines=medicines,
-            batches=batches,
-            consumption=consumption,
-            as_of=as_of,
-            params=self._f_params,
+            facilities, medicines, batches, self._repo.list_consumption(), as_of, self._f_params
         )
         expiry = assess_expiry(
-            facilities=facilities,
-            batches=batches,
-            forecasts=forecasts,
-            as_of=as_of,
-            params=self._e_params,
-            limits=self._t_limits,
+            facilities, batches, forecasts, as_of, self._e_params, self._t_limits
         )
-        pending = propose_transfers(
-            facilities=facilities,
-            medicines=medicines,
-            batches=batches,
-            forecasts=forecasts,
-            inbound=inbound,
-            rejected_pairs=rejected_pairs,
-            clock=self._clock,
-            limits=self._t_limits,
-        )
-        decided_ids = {prop.id for prop in decided}
-        merged_proposals = [prop for prop in pending if prop.id not in decided_ids] + decided
+        pending, merged = self._merge_proposals(facilities, medicines, batches, forecasts, inbound)
         procurement = plan_procurement(
-            facilities=facilities,
-            medicines=medicines,
-            forecasts=forecasts,
-            proposals=pending,
-            inbound=inbound,
-            as_of=as_of,
-            params=self._p_params,
+            facilities, medicines, forecasts, pending, inbound, as_of, self._p_params
         )
-        summary = self._build_summary(
-            version=version,
-            as_of=as_of,
-            facilities=facilities,
-            medicines=medicines,
-            expiry=expiry,
-            forecasts=forecasts,
-            proposals=merged_proposals,
+        summary = build_dashboard_summary(
+            version, as_of, facilities, medicines, expiry, forecasts, merged, self._approved_wastage
         )
-        return NetworkSnapshot(
-            version=version,
-            as_of=as_of,
-            forecasts=forecasts,
-            expiry=expiry,
-            proposals=merged_proposals,
-            procurement=procurement,
-            summary=summary,
-        )
+        return NetworkSnapshot(version, as_of, forecasts, expiry, merged, procurement, summary)
 
-    def _build_summary(
+    def _merge_proposals(
         self,
-        version: int,
-        as_of: date,
         facilities: list[Facility],
         medicines: list[Medicine],
-        expiry: list[ExpiryAssessment],
+        batches: list[StockBatch],
         forecasts: dict[tuple[str, str], ItemForecast],
-        proposals: list[TransferProposal],
-    ) -> DashboardSummary:
-        """Aggregate network KPIs for the coordinator overview."""
-        med_values = {med.id: med.unit_value for med in medicines}
-        batch_at_risk = {item.batch_id: item.at_risk_quantity for item in expiry}
-
-        critical_items = sum(1 for fc in forecasts.values() if fc.risk == RiskLevel.CRITICAL)
-        high_items = sum(1 for fc in forecasts.values() if fc.risk == RiskLevel.HIGH)
-
-        covered_at_risk: set[tuple[str, str]] = set()
-        open_count = 0
-        wastage_units = 0
-        wastage_value = 0.0
-
-        for prop in proposals:
-            if prop.status == TransferStatus.PENDING_APPROVAL:
-                open_count += 1
-                available_risk = batch_at_risk.get(prop.batch_id, 0)
-                avoided = min(prop.quantity, available_risk)
-                batch_at_risk[prop.batch_id] = max(0, available_risk - avoided)
-            elif prop.status == TransferStatus.APPROVED:
-                avoided = self._approved_wastage.get(prop.id, 0)
-            else:
-                continue
-
-            wastage_units += avoided
-            wastage_value += avoided * med_values.get(prop.medicine_id, 0.0)
-
-            key = (prop.receiver_facility_id, prop.medicine_id)
-            fc = forecasts.get(key)
-            if fc is not None and fc.risk in {RiskLevel.CRITICAL, RiskLevel.HIGH}:
-                arrives_in_time = (
-                    fc.stockout_date is not None and prop.arrival_date < fc.stockout_date
-                ) or (prop.is_emergency and prop.arrival_date == as_of)
-                if arrives_in_time:
-                    covered_at_risk.add(key)
-
-        return DashboardSummary(
-            as_of=as_of,
-            items_at_risk=critical_items + high_items,
-            critical_items=critical_items,
-            high_items=high_items,
-            stockouts_prevented=len(covered_at_risk),
-            wastage_avoided_units=wastage_units,
-            wastage_avoided_value=round(wastage_value, 2),
-            open_proposals=open_count,
-            facilities=len(facilities),
-            medicines=len(medicines),
-            data_version=version,
+        inbound: list[InboundOrder],
+    ) -> tuple[list[TransferProposal], list[TransferProposal]]:
+        """Generate pending proposals and merge with previously decided ones."""
+        pending = propose_transfers(
+            facilities,
+            medicines,
+            batches,
+            forecasts,
+            inbound,
+            self._repo.list_rejected_pairs(),
+            self._clock,
+            self._t_limits,
         )
+        decided = self._repo.list_decided_proposals()
+        decided_ids = {prop.id for prop in decided}
+        merged = [prop for prop in pending if prop.id not in decided_ids] + decided
+        return pending, merged
 
     def list_facilities(self) -> list[Facility]:
         """Return all facilities in catalogue order."""
@@ -254,22 +167,20 @@ class SupplyEngine:
         risk: RiskLevel | None = None,
     ) -> list[ItemForecast]:
         """Return cached forecasts matching optional filters."""
-        snap = self.snapshot()
-        items = list(snap.forecasts.values())
+        items = list(self.snapshot().forecasts.values())
         if facility_id is not None:
             items = [item for item in items if item.facility_id == facility_id]
         if medicine_id is not None:
             items = [item for item in items if item.medicine_id == medicine_id]
         if risk is not None:
             items = [item for item in items if item.risk == risk]
-        return sorted(
-            items,
-            key=lambda item: (
-                item.days_to_stockout if item.days_to_stockout is not None else float("inf"),
-                item.facility_id,
-                item.medicine_id,
-            ),
-        )
+        return sorted(items, key=self._forecast_sort_key)
+
+    @staticmethod
+    def _forecast_sort_key(item: ItemForecast) -> tuple[float, str, str]:
+        """Sort shortest days-to-stockout first."""
+        days = item.days_to_stockout if item.days_to_stockout is not None else float("inf")
+        return (days, item.facility_id, item.medicine_id)
 
     def list_expiry_risk(
         self, facility_id: str | None = None, medicine_id: str | None = None
@@ -302,27 +213,26 @@ class SupplyEngine:
         facility = self._repo.get_facility(facility_id)
         medicine = self._repo.get_medicine(medicine_id)
         snap = self.snapshot()
-        forecast = snap.forecasts[(facility.id, medicine.id)]
         proc = next(
             (
-                item
-                for item in snap.procurement
-                if item.facility_id == facility.id and item.medicine_id == medicine.id
+                p
+                for p in snap.procurement
+                if p.facility_id == facility.id and p.medicine_id == medicine.id
             ),
             None,
         )
         return build_insight(
-            facility=facility,
-            medicine=medicine,
-            forecast=forecast,
-            all_forecasts=snap.forecasts,
-            facilities=self._repo.list_facilities(),
-            batches=self._repo.list_batches(),
-            proposals=snap.proposals,
-            procurement=proc,
-            as_of=snap.as_of,
-            limits=self._t_limits,
-            settings=self._settings,
+            facility,
+            medicine,
+            snap.forecasts[(facility.id, medicine.id)],
+            snap.forecasts,
+            self._repo.list_facilities(),
+            self._repo.list_batches(),
+            snap.proposals,
+            proc,
+            snap.as_of,
+            self._t_limits,
+            self._settings,
         )
 
     def approve_transfer(self, proposal_id: str, reviewer: str, reason: str) -> TransferProposal:
@@ -330,27 +240,13 @@ class SupplyEngine:
         snap = self.snapshot()
         proposal = self._locate_pending_proposal(proposal_id)
         batch_risk = next(
-            (e.at_risk_quantity for e in snap.expiry if e.batch_id == proposal.batch_id),
-            0,
+            (e.at_risk_quantity for e in snap.expiry if e.batch_id == proposal.batch_id), 0
         )
         self._approved_wastage[proposal.id] = min(proposal.quantity, batch_risk)
         self._repo.deduct_batch(proposal.batch_id, proposal.quantity)
-        self._repo.add_inbound(
-            InboundOrder(
-                id=f"TR-{proposal.id}",
-                facility_id=proposal.receiver_facility_id,
-                medicine_id=proposal.medicine_id,
-                quantity=proposal.quantity,
-                eta=proposal.arrival_date,
-                source=InboundSource.TRANSFER,
-                expiry_date=proposal.expiry_date,
-            )
-        )
+        self._repo.add_inbound(self._build_transfer_inbound(proposal))
         audit = AuditEntry(
-            action=TransferStatus.APPROVED,
-            reviewer=reviewer,
-            reason=reason,
-            at=self._clock.now(),
+            action=TransferStatus.APPROVED, reviewer=reviewer, reason=reason, at=self._clock.now()
         )
         updated = proposal.model_copy(
             update={"status": TransferStatus.APPROVED, "audits": [*proposal.audits, audit]}
@@ -359,14 +255,24 @@ class SupplyEngine:
         logger.info("Approved proposal %s by %s", proposal.id, reviewer)
         return updated
 
+    @staticmethod
+    def _build_transfer_inbound(proposal: TransferProposal) -> InboundOrder:
+        """Create the inbound transit order representing an approved transfer."""
+        return InboundOrder(
+            id=f"TR-{proposal.id}",
+            facility_id=proposal.receiver_facility_id,
+            medicine_id=proposal.medicine_id,
+            quantity=proposal.quantity,
+            eta=proposal.arrival_date,
+            source=InboundSource.TRANSFER,
+            expiry_date=proposal.expiry_date,
+        )
+
     def reject_transfer(self, proposal_id: str, reviewer: str, reason: str) -> TransferProposal:
-        """Reject a pending transfer and suppress re-proposing the same pair."""
+        """Reject a pending transfer and suppress re-proposing the same lane."""
         proposal = self._locate_pending_proposal(proposal_id)
         audit = AuditEntry(
-            action=TransferStatus.REJECTED,
-            reviewer=reviewer,
-            reason=reason,
-            at=self._clock.now(),
+            action=TransferStatus.REJECTED, reviewer=reviewer, reason=reason, at=self._clock.now()
         )
         updated = proposal.model_copy(
             update={"status": TransferStatus.REJECTED, "audits": [*proposal.audits, audit]}
@@ -391,27 +297,17 @@ class SupplyEngine:
         """Inject extra recent demand and recompute forecasts and recommendations."""
         if extra_units_per_day <= 0:
             raise DomainValidationError("extra_units_per_day must be positive.")
-        if not 1 <= days <= 14:
-            raise DomainValidationError("days must be between 1 and 14.")
+        if not 1 <= days <= MAX_SPIKE_DAYS:
+            raise DomainValidationError(f"days must be between 1 and {MAX_SPIKE_DAYS}.")
         self._repo.get_facility(facility_id)
         self._repo.get_medicine(medicine_id)
         as_of = self._clock.today()
         for offset in range(1, days + 1):
             self._repo.add_consumption(
-                facility_id=facility_id,
-                medicine_id=medicine_id,
-                day=as_of - timedelta(days=offset),
-                quantity=extra_units_per_day,
+                facility_id, medicine_id, as_of - timedelta(days=offset), extra_units_per_day
             )
         fc = self.snapshot().forecasts[(facility_id, medicine_id)]
-        logger.info(
-            "Simulated demand spike on %s/%s (+%d/day for %dd) -> risk=%s",
-            facility_id,
-            medicine_id,
-            extra_units_per_day,
-            days,
-            fc.risk.value,
-        )
+        logger.info("Simulated spike on %s/%s -> risk=%s", facility_id, medicine_id, fc.risk.value)
         return SpikeResult(
             facility_id=facility_id,
             medicine_id=medicine_id,

@@ -1,26 +1,24 @@
-"""FastAPI dependencies, sliding-window rate limiter, and pagination helpers."""
+"""FastAPI dependencies, sliding-window rate limiter, and generic pagination."""
 
 import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
+from typing import TypeVar
 
 from fastapi import Request
 
 from mediflow.api.schemas import PaginatedResponse
 from mediflow.config import AppSettings
 from mediflow.domain.exceptions import RateLimitError
+from mediflow.domain.models import HealthStatus
 from mediflow.services.engine import SupplyEngine
+
+ItemT = TypeVar("ItemT")
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe in-memory rate limiter keyed by client address.
-
-    Args:
-        max_calls: Maximum allowed requests per window.
-        window_seconds: Sliding window length in seconds.
-        time_fn: Monotonic clock function for deterministic testing.
-    """
+    """Thread-safe in-memory rate limiter keyed by client address."""
 
     def __init__(
         self,
@@ -28,6 +26,7 @@ class SlidingWindowRateLimiter:
         window_seconds: int,
         time_fn: Callable[[], float] = time.monotonic,
     ) -> None:
+        """Initialise the sliding-window rate limiter state."""
         self._max_calls = max_calls
         self._window_seconds = window_seconds
         self._time_fn = time_fn
@@ -69,7 +68,18 @@ def enforce_mutation_rate_limit(request: Request) -> None:
     limiter.check(client_host)
 
 
-def paginate(items: list[object], limit: int, offset: int) -> PaginatedResponse[object]:
-    """Slice a list into a standardized PaginatedResponse."""
+def paginate(items: list[ItemT], limit: int, offset: int) -> PaginatedResponse[ItemT]:
+    """Slice a typed list into a standardized PaginatedResponse."""
     sliced = items[offset : offset + limit]
     return PaginatedResponse(items=sliced, total=len(items), limit=limit, offset=offset)
+
+
+def build_health_status(engine: SupplyEngine) -> HealthStatus:
+    """Build the shared HealthStatus payload used by /health and /api/v1/health."""
+    snap = engine.snapshot()
+    return HealthStatus(
+        status="ok",
+        service="mediflow",
+        as_of=snap.as_of,
+        data_version=snap.version,
+    )

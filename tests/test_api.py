@@ -9,7 +9,11 @@ def test_all_read_endpoints_and_ui_load(client: TestClient) -> None:
     """Every GET endpoint and root HTML/static assets respond 200 with expected structure."""
     assert client.get("/").status_code == 200
     assert client.get("/static/app.js").status_code == 200
-    assert client.get("/static/styles.css").status_code == 200
+    assert client.get("/static/api.js").status_code == 200
+    assert client.get("/static/render.js").status_code == 200
+    assert client.get("/static/drawer.js").status_code == 200
+    assert client.get("/static/base.css").status_code == 200
+    assert client.get("/static/components.css").status_code == 200
     assert client.get("/docs").status_code == 200
     assert client.get("/health").status_code == 200
 

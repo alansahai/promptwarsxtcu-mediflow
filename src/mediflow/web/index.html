@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MediFlow — Regional Medicine Supply Intelligence</title>
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/base.css">
+  <link rel="stylesheet" href="/static/components.css">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -209,6 +210,10 @@
           <tbody id="at-risk-body"></tbody>
         </table>
       </div>
+      <div class="table-footer">
+        <span id="forecast-count" aria-live="polite"></span>
+        <button type="button" id="forecast-more" class="btn btn-ghost btn-sm" hidden>Show more</button>
+      </div>
     </section>
 
     <div class="two-col">
@@ -235,6 +240,10 @@
             <tbody id="expiry-body"></tbody>
           </table>
         </div>
+        <div class="table-footer">
+          <span id="expiry-count" aria-live="polite"></span>
+          <button type="button" id="expiry-more" class="btn btn-ghost btn-sm" hidden>Show more</button>
+        </div>
       </section>
 
       <section aria-labelledby="procurement-heading" class="card section-block">
@@ -259,6 +268,10 @@
             </thead>
             <tbody id="procurement-body"></tbody>
           </table>
+        </div>
+        <div class="table-footer">
+          <span id="procurement-count" aria-live="polite"></span>
+          <button type="button" id="procurement-more" class="btn btn-ghost btn-sm" hidden>Show more</button>
         </div>
       </section>
     </div>
@@ -311,6 +324,6 @@
     </div>
   </aside>
 
-  <script src="/static/app.js" defer></script>
+  <script type="module" src="/static/app.js"></script>
 </body>
 </html>

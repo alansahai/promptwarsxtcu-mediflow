@@ -4,7 +4,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
 
-from mediflow.api.deps import enforce_mutation_rate_limit, get_engine, paginate
+from mediflow.api.deps import (
+    build_health_status,
+    enforce_mutation_rate_limit,
+    get_engine,
+    paginate,
+)
 from mediflow.api.schemas import (
     PaginatedResponse,
     SpikeSimulationRequest,
@@ -13,6 +18,7 @@ from mediflow.api.schemas import (
 from mediflow.config import (
     DEFAULT_PAGE_SIZE,
     FACILITY_ID_PATTERN,
+    MAX_PAGE_OFFSET,
     MAX_PAGE_SIZE,
     MEDICINE_ID_PATTERN,
     PROPOSAL_ID_PATTERN,
@@ -39,7 +45,7 @@ router = APIRouter(prefix="/api/v1", tags=["mediflow"])
 FacilityQuery = Annotated[str | None, Query(pattern=FACILITY_ID_PATTERN)]
 MedicineQuery = Annotated[str | None, Query(pattern=MEDICINE_ID_PATTERN)]
 LimitQuery = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
-OffsetQuery = Annotated[int, Query(ge=0, le=100_000)]
+OffsetQuery = Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)]
 FacilityPath = Annotated[str, Path(pattern=FACILITY_ID_PATTERN)]
 MedicinePath = Annotated[str, Path(pattern=MEDICINE_ID_PATTERN)]
 ProposalPath = Annotated[str, Path(pattern=PROPOSAL_ID_PATTERN)]
@@ -48,13 +54,7 @@ ProposalPath = Annotated[str, Path(pattern=PROPOSAL_ID_PATTERN)]
 @router.get("/health", response_model=HealthStatus)
 def get_health(engine: Annotated[SupplyEngine, Depends(get_engine)]) -> HealthStatus:
     """Return service liveness, simulation date, and active repository version."""
-    snap = engine.snapshot()
-    return HealthStatus(
-        status="ok",
-        service="mediflow",
-        as_of=snap.as_of,
-        data_version=snap.version,
-    )
+    return build_health_status(engine)
 
 
 @router.get("/facilities", response_model=PaginatedResponse[Facility])
@@ -64,8 +64,7 @@ def list_facilities(
     offset: OffsetQuery = 0,
 ) -> PaginatedResponse[Facility]:
     """List facilities in the regional health network."""
-    items = engine.list_facilities()
-    return paginate(list(items), limit, offset)  # type: ignore[return-value]
+    return paginate(engine.list_facilities(), limit, offset)
 
 
 @router.get("/medicines", response_model=PaginatedResponse[Medicine])
@@ -75,8 +74,7 @@ def list_medicines(
     offset: OffsetQuery = 0,
 ) -> PaginatedResponse[Medicine]:
     """List tracked essential medicines and demo SKUs."""
-    items = engine.list_medicines()
-    return paginate(list(items), limit, offset)  # type: ignore[return-value]
+    return paginate(engine.list_medicines(), limit, offset)
 
 
 @router.get("/inventory", response_model=PaginatedResponse[StockBatch])
@@ -88,8 +86,9 @@ def list_inventory(
     offset: OffsetQuery = 0,
 ) -> PaginatedResponse[StockBatch]:
     """List physical stock batches, optionally filtered by facility or medicine."""
-    items = engine.list_batches(facility_id=facility_id, medicine_id=medicine_id)
-    return paginate(list(items), limit, offset)  # type: ignore[return-value]
+    return paginate(
+        engine.list_batches(facility_id=facility_id, medicine_id=medicine_id), limit, offset
+    )
 
 
 @router.get("/forecast", response_model=PaginatedResponse[ItemForecast])
@@ -103,7 +102,7 @@ def list_forecasts(
 ) -> PaginatedResponse[ItemForecast]:
     """List demand and stockout forecasts with optional facility, medicine, and risk filters."""
     items = engine.list_forecasts(facility_id=facility, medicine_id=medicine, risk=risk)
-    return paginate(list(items), limit, offset)  # type: ignore[return-value]
+    return paginate(items, limit, offset)
 
 
 @router.get("/expiry-risk", response_model=PaginatedResponse[ExpiryAssessment])
@@ -116,7 +115,7 @@ def list_expiry_risk(
 ) -> PaginatedResponse[ExpiryAssessment]:
     """List FEFO batch expiry assessments and wastage-reduction actions."""
     items = engine.list_expiry_risk(facility_id=facility_id, medicine_id=medicine_id)
-    return paginate(list(items), limit, offset)  # type: ignore[return-value]
+    return paginate(items, limit, offset)
 
 
 @router.get("/transfers/proposals", response_model=PaginatedResponse[TransferProposal])
@@ -127,8 +126,7 @@ def list_transfer_proposals(
     offset: OffsetQuery = 0,
 ) -> PaginatedResponse[TransferProposal]:
     """List redistribution proposals with optional status filtering."""
-    items = engine.list_proposals(status=status)
-    return paginate(list(items), limit, offset)  # type: ignore[return-value]
+    return paginate(engine.list_proposals(status=status), limit, offset)
 
 
 @router.post(
@@ -143,9 +141,7 @@ def approve_transfer_proposal(
 ) -> TransferProposal:
     """Approve a pending transfer proposal with reviewer audit metadata."""
     return engine.approve_transfer(
-        proposal_id=proposal_id,
-        reviewer=payload.reviewer,
-        reason=payload.reason,
+        proposal_id=proposal_id, reviewer=payload.reviewer, reason=payload.reason
     )
 
 
@@ -161,9 +157,7 @@ def reject_transfer_proposal(
 ) -> TransferProposal:
     """Reject a pending transfer proposal with reviewer audit metadata."""
     return engine.reject_transfer(
-        proposal_id=proposal_id,
-        reviewer=payload.reviewer,
-        reason=payload.reason,
+        proposal_id=proposal_id, reviewer=payload.reviewer, reason=payload.reason
     )
 
 
@@ -177,8 +171,7 @@ def list_procurement_recommendations(
     offset: OffsetQuery = 0,
 ) -> PaginatedResponse[ProcurementRecommendation]:
     """List transfer-aware procurement recommendations."""
-    items = engine.list_procurement()
-    return paginate(list(items), limit, offset)  # type: ignore[return-value]
+    return paginate(engine.list_procurement(), limit, offset)
 
 
 @router.get("/insights/{facility_id}/{medicine_id}", response_model=Insight)

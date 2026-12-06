@@ -30,7 +30,10 @@ jobs:
           python -m ruff format --check .
 
       - name: Type check
-        run: python -m mypy
+        run: python -m mypy src
+
+      - name: Function length check
+        run: python scripts/check_function_length.py
 
       - name: Run tests with coverage
         run: python -m pytest --cov

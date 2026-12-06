@@ -6,6 +6,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mediflow.config import (
     FACILITY_ID_PATTERN,
+    MAX_SPIKE_DAYS,
+    MAX_SPIKE_UNITS_PER_DAY,
     MEDICINE_ID_PATTERN,
     REASON_MAX_LENGTH,
     REASON_MIN_LENGTH,
@@ -62,5 +64,5 @@ class SpikeSimulationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     facility_id: str = Field(pattern=FACILITY_ID_PATTERN)
     medicine_id: str = Field(pattern=MEDICINE_ID_PATTERN)
-    extra_units_per_day: int = Field(ge=1, le=500)
-    days: int = Field(default=3, ge=1, le=14)
+    extra_units_per_day: int = Field(ge=1, le=MAX_SPIKE_UNITS_PER_DAY)
+    days: int = Field(default=3, ge=1, le=MAX_SPIKE_DAYS)

@@ -1,4 +1,4 @@
-.PHONY: install run test lint format typecheck check
+.PHONY: install run test lint format typecheck quality check
 
 install:
 	python -m pip install -e ".[dev]"
@@ -18,6 +18,9 @@ format:
 	python -m ruff check --fix .
 
 typecheck:
-	python -m mypy
+	python -m mypy src
 
-check: lint typecheck test
+quality:
+	python scripts/check_function_length.py
+
+check: lint typecheck quality test

@@ -1,73 +1,56 @@
 """Pydantic domain models shared by services and the API."""
 
 from datetime import date, datetime
-from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from mediflow.domain.enums import (
+    ExpiryAction,
+    FacilityType,
+    InboundSource,
+    RecommendedAction,
+    RiskLevel,
+    TransferStatus,
+    Urgency,
+)
+from mediflow.domain.insights import (
+    DashboardSummary,
+    HealthStatus,
+    Insight,
+    ProjectionPoint,
+    SpikeResult,
+)
+
+__all__ = [
+    "AuditEntry",
+    "ConsumptionRecord",
+    "DashboardSummary",
+    "ExpiryAction",
+    "ExpiryAssessment",
+    "Facility",
+    "FacilityType",
+    "HealthStatus",
+    "InboundOrder",
+    "InboundSource",
+    "Insight",
+    "ItemForecast",
+    "Medicine",
+    "ProcurementRecommendation",
+    "ProjectionPoint",
+    "RecommendedAction",
+    "RiskLevel",
+    "SpikeResult",
+    "StockBatch",
+    "TransferProposal",
+    "TransferStatus",
+    "Urgency",
+]
 
 
 class _Model(BaseModel):
     """Frozen model that rejects unexpected fields."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class FacilityType(str, Enum):
-    """Kind of supply point in the regional network."""
-
-    HOSPITAL = "HOSPITAL"
-    PHC = "PHC"
-    PHARMACY = "PHARMACY"
-
-
-class RiskLevel(str, Enum):
-    """How soon usable stock is projected to run out."""
-
-    CRITICAL = "CRITICAL"
-    HIGH = "HIGH"
-    MEDIUM = "MEDIUM"
-    LOW = "LOW"
-
-
-class ExpiryAction(str, Enum):
-    """What to do with a batch that may not be used before it expires."""
-
-    USE_FIRST = "FEFO"
-    TRANSFER = "TRANSFER"
-    DISCOUNT_OR_RETURN = "DISCOUNT_OR_RETURN"
-    MONITOR = "MONITOR"
-
-
-class TransferStatus(str, Enum):
-    """Approval state of a redistribution proposal."""
-
-    PENDING_APPROVAL = "PENDING_APPROVAL"
-    APPROVED = "APPROVED"
-    REJECTED = "REJECTED"
-
-
-class RecommendedAction(str, Enum):
-    """Action that most reduces shortage or wastage risk."""
-
-    TRANSFER = "TRANSFER"
-    PROCURE = "PROCURE"
-    BOTH = "BOTH"
-    MONITOR = "MONITOR"
-
-
-class Urgency(str, Enum):
-    """How quickly a purchase order needs to be placed."""
-
-    IMMEDIATE = "IMMEDIATE"
-    SOON = "SOON"
-    PLANNED = "PLANNED"
-
-
-class InboundSource(str, Enum):
-    """Why stock is on its way to a facility."""
-
-    PURCHASE = "PURCHASE"
-    TRANSFER = "TRANSFER"
 
 
 class Facility(_Model):
@@ -332,139 +315,3 @@ class ProcurementRecommendation(_Model):
     order_by: date
     urgency: Urgency
     reason: str
-
-
-class ProjectionPoint(_Model):
-    """One point on the stock-projection chart.
-
-    Args:
-        day: 0 is today, before today's demand is consumed.
-        on: Calendar date of the point.
-        stock: Projected usable units, floored at zero.
-    """
-
-    day: int = Field(ge=0)
-    on: date
-    stock: float = Field(ge=0)
-
-
-class Insight(_Model):
-    """Why an item is at risk and which action reduces that risk most.
-
-    Args:
-        facility_id: Facility being explained.
-        medicine_id: Medicine being explained.
-        risk: Current risk band.
-        recommended_action: Transfer, procure, both, or monitor.
-        explanation: Plain-language rationale.
-        explanation_source: deterministic or gemini.
-        drivers: Short bullets behind the narrative.
-        affected_facility_ids: Other facilities at high risk for this medicine.
-        usable_stock: On-hand usable units.
-        average_daily_demand: Forward daily demand.
-        trend_per_day: Demand slope.
-        days_to_stockout: Days of cover, if demand is positive.
-        stockout_date: Projected stockout date.
-        confidence: Forecast confidence.
-        lead_time_days: Supplier lead time.
-        transfer_quantity: Units in the best inbound proposal.
-        transfer_from_facility_id: Donor for that proposal.
-        transfer_arrival: Arrival date of that proposal.
-        procurement_quantity: Recommended order, or zero.
-        order_by: Purchase deadline, if an order is recommended.
-        projection: Daily stock path for the chart.
-        expiry_marker: Earliest expiry among usable batches.
-        block_reason: Why no transfer could be proposed, if that is the case.
-    """
-
-    facility_id: str
-    medicine_id: str
-    risk: RiskLevel
-    recommended_action: RecommendedAction
-    explanation: str
-    explanation_source: str = Field(pattern="^(deterministic|gemini)$")
-    drivers: list[str]
-    affected_facility_ids: list[str]
-    usable_stock: int = Field(ge=0)
-    average_daily_demand: float = Field(ge=0)
-    trend_per_day: float
-    days_to_stockout: float | None = None
-    stockout_date: date | None = None
-    confidence: float = Field(ge=0, le=1)
-    lead_time_days: int = Field(ge=1)
-    transfer_quantity: int = Field(ge=0)
-    transfer_from_facility_id: str | None = None
-    transfer_arrival: date | None = None
-    procurement_quantity: int = Field(ge=0)
-    order_by: date | None = None
-    projection: list[ProjectionPoint]
-    expiry_marker: date | None = None
-    block_reason: str | None = None
-
-
-class DashboardSummary(_Model):
-    """Region-wide indicators for the coordinator's home view.
-
-    Args:
-        as_of: Simulation date the numbers were computed for.
-        items_at_risk: Facility-medicine pairs at CRITICAL or HIGH risk.
-        critical_items: Pairs at CRITICAL risk.
-        high_items: Pairs at HIGH risk.
-        stockouts_prevented: At-risk pairs covered in time, plus approved moves.
-        wastage_avoided_units: Near-expiry units named in a transfer.
-        wastage_avoided_value: Those units times medicine unit value.
-        open_proposals: Proposals still waiting for approval.
-        facilities: Facilities in the network.
-        medicines: Medicines in the catalogue.
-        data_version: Repository version used for this snapshot.
-    """
-
-    as_of: date
-    items_at_risk: int = Field(ge=0)
-    critical_items: int = Field(ge=0)
-    high_items: int = Field(ge=0)
-    stockouts_prevented: int = Field(ge=0)
-    wastage_avoided_units: int = Field(ge=0)
-    wastage_avoided_value: float = Field(ge=0)
-    open_proposals: int = Field(ge=0)
-    facilities: int = Field(ge=0)
-    medicines: int = Field(ge=0)
-    data_version: int = Field(ge=1)
-
-
-class SpikeResult(_Model):
-    """What changed after a simulated demand surge.
-
-    Args:
-        facility_id: Facility that absorbed the surge.
-        medicine_id: Medicine affected.
-        units_injected: Extra units added to recent history.
-        days: How many recent days were lifted.
-        risk: Risk band after the forecast was recomputed.
-        days_to_stockout: Days of cover after the surge.
-        stockout_date: New stockout date, if any.
-    """
-
-    facility_id: str
-    medicine_id: str
-    units_injected: int = Field(ge=1)
-    days: int = Field(ge=1)
-    risk: RiskLevel
-    days_to_stockout: float | None = None
-    stockout_date: date | None = None
-
-
-class HealthStatus(_Model):
-    """Liveness payload.
-
-    Args:
-        status: Always 'ok' when the process can answer.
-        service: Service name.
-        as_of: Simulation date.
-        data_version: Current repository version.
-    """
-
-    status: str
-    service: str
-    as_of: date
-    data_version: int = Field(ge=1)

@@ -26,6 +26,7 @@ class FixedClock:
     """
 
     def __init__(self, as_of: date, hour: int) -> None:
+        """Initialise a clock frozen on `as_of` at `hour` UTC."""
         if not 0 <= hour <= 23:
             raise ValueError("Departure hour must be between 0 and 23.")
         self._as_of = as_of

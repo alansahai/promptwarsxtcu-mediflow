@@ -11,6 +11,7 @@ class MediflowError(Exception):
     code = "error"
 
     def __init__(self, message: str) -> None:
+        """Store a safe, human-readable error message."""
         super().__init__(message)
         self.message = message
 
