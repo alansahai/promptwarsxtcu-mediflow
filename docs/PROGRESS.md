@@ -11,7 +11,7 @@ Live checklist for the build. Another session can resume from the first item tha
 - [x] 5. API — versioned routes, validation, security headers, rate limit, body limit, gzip, cache
 - [x] 6. Web UI — dashboard, heatmap, tables, approvals, spike control, explanation drawer & chart
 - [x] 7. Tests — service units, demo scenario, API contract, validation, rate limit (90%+ coverage)
-- [ ] 8. Docs and CI — README, architecture, GitHub Actions
+- [x] 8. Docs and CI — README, architecture, GitHub Actions
 - [ ] 9. Verification — ruff, mypy, pytest --cov, live endpoint sweep, UI demo check
 
 ## Decisions already locked
@@ -24,4 +24,4 @@ Live checklist for the build. Another session can resume from the first item tha
 
 ## Next
 
-Implement Milestone 8 (`README.md`, `docs/ARCHITECTURE.md`, `.github/workflows/ci.yml`).
+Run Milestone 9 final verification: ruff, mypy, pytest --cov, start uvicorn, hit every endpoint, and verify the live UI demo scenario.
