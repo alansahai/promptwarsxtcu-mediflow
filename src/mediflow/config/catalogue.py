@@ -1,6 +1,8 @@
 """Seed catalogue definitions and deterministic network generator knobs."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,17 +103,19 @@ DEMO_BATCHES: tuple[BatchSpec, ...] = (
     BatchSpec("FAC-C", "MED-Z", "2", 70, 500),
 )
 
-DEMO_DEMAND: dict[tuple[str, str], tuple[int, ...]] = {
-    ("FAC-A", "MED-X"): (1, 1, 1, 2),
-    ("FAC-B", "MED-X"): (0, 1),
-    ("FAC-C", "MED-X"): (2,),
-    ("FAC-A", "MED-Y"): (1, 1, 0),
-    ("FAC-B", "MED-Y"): (2,),
-    ("FAC-C", "MED-Y"): (1, 2),
-    ("FAC-A", "MED-Z"): (1, 2),
-    ("FAC-B", "MED-Z"): (1, 1, 2),
-    ("FAC-C", "MED-Z"): (1, 0),
-}
+DEMO_DEMAND: Mapping[tuple[str, str], tuple[int, ...]] = MappingProxyType(
+    {
+        ("FAC-A", "MED-X"): (1, 1, 1, 2),
+        ("FAC-B", "MED-X"): (0, 1),
+        ("FAC-C", "MED-X"): (2,),
+        ("FAC-A", "MED-Y"): (1, 1, 0),
+        ("FAC-B", "MED-Y"): (2,),
+        ("FAC-C", "MED-Y"): (1, 2),
+        ("FAC-A", "MED-Z"): (1, 2),
+        ("FAC-B", "MED-Z"): (1, 1, 2),
+        ("FAC-C", "MED-Z"): (1, 0),
+    }
+)
 
 DEMO_INBOUND: tuple[InboundSpec, ...] = (InboundSpec("PO-1001", "FAC-B", "MED-Y", 6, 4),)
 

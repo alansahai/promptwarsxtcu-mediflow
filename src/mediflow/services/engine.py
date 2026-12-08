@@ -1,22 +1,12 @@
-"""Orchestration engine with version-keyed snapshot caching and proposal lifecycle."""
+"""Orchestration engine with version-keyed SnapshotCache and proposal lifecycle."""
 
 import logging
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from mediflow.config import (
-    MAX_SPIKE_DAYS,
-    AppSettings,
-    ExpiryParams,
-    ForecastParams,
-    ProcurementParams,
-    TransferLimits,
-    expiry_params,
-    forecast_params,
-    procurement_params,
-    transfer_limits,
-)
+from mediflow.config import MAX_SPIKE_DAYS, AppSettings, EngineParams
 from mediflow.data.repository import AbstractRepository
 from mediflow.domain.clock import Clock
 from mediflow.domain.exceptions import ConflictError, DomainValidationError, NotFoundError
@@ -37,12 +27,12 @@ from mediflow.domain.models import (
     TransferProposal,
     TransferStatus,
 )
-from mediflow.services.expiry import assess_expiry
-from mediflow.services.explain import build_insight
-from mediflow.services.forecasting import forecast_network
-from mediflow.services.procurement import plan_procurement
-from mediflow.services.redistribution import propose_transfers
-from mediflow.services.summary import build_dashboard_summary
+from mediflow.services.expiry import ExpiryRequest, assess_expiry
+from mediflow.services.explain import InsightRequest, build_insight
+from mediflow.services.forecasting import NetworkForecastInput, forecast_network
+from mediflow.services.procurement import ProcurementRequest, plan_procurement
+from mediflow.services.redistribution import TransferRequest, propose_transfers
+from mediflow.services.summary import SummaryRequest, build_dashboard_summary
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +50,42 @@ class NetworkSnapshot:
     summary: DashboardSummary
 
 
+class SnapshotCache:
+    """Thread-safe cache holding the latest NetworkSnapshot keyed by data version."""
+
+    def __init__(self) -> None:
+        """Initialise an empty re-entrant-locked snapshot cache."""
+        self._lock = threading.RLock()
+        self._cached: NetworkSnapshot | None = None
+
+    def get_or_build(
+        self, current_version: int, builder: Callable[[int], NetworkSnapshot]
+    ) -> NetworkSnapshot:
+        """Return cached snapshot if version matches, otherwise build and store it."""
+        with self._lock:
+            if self._cached is not None and self._cached.version == current_version:
+                return self._cached
+            built = builder(current_version)
+            self._cached = built
+            return built
+
+    def invalidate(self) -> None:
+        """Clear any cached snapshot so the next read forces recomputation."""
+        with self._lock:
+            self._cached = None
+
+
+@dataclass(frozen=True, slots=True)
+class _SnapshotInputs:
+    """Raw repository state read once for building a NetworkSnapshot."""
+
+    as_of: date
+    facilities: list[Facility]
+    medicines: list[Medicine]
+    batches: list[StockBatch]
+    inbound: list[InboundOrder]
+
+
 class SupplyEngine:
     """Coordinates forecasting, expiry, redistribution, procurement, and decisions."""
 
@@ -68,82 +94,127 @@ class SupplyEngine:
         repo: AbstractRepository,
         clock: Clock,
         settings: AppSettings,
-        f_params: ForecastParams | None = None,
-        e_params: ExpiryParams | None = None,
-        t_limits: TransferLimits | None = None,
-        p_params: ProcurementParams | None = None,
+        params: EngineParams | None = None,
     ) -> None:
         """Initialise engine dependencies, frozen tuning parameters, and snapshot cache."""
         self._repo = repo
         self._clock = clock
         self._settings = settings
-        self._f_params = f_params or forecast_params()
-        self._e_params = e_params or expiry_params()
-        self._t_limits = t_limits or transfer_limits()
-        self._p_params = p_params or procurement_params()
-        self._cache_lock = threading.RLock()
-        self._cached: NetworkSnapshot | None = None
+        self._params = params or EngineParams()
+        self._cache = SnapshotCache()
         self._approved_wastage: dict[str, int] = {}
 
     def snapshot(self) -> NetworkSnapshot:
         """Return the cached network snapshot, recomputing only if data version changed."""
-        current_version = self._repo.version()
-        with self._cache_lock:
-            if self._cached is not None and self._cached.version == current_version:
-                return self._cached
-            built = self._compute_snapshot(current_version)
-            self._cached = built
-            return built
+        return self._cache.get_or_build(self._repo.version(), self._compute_snapshot)
 
     def _compute_snapshot(self, version: int) -> NetworkSnapshot:
         """Run the five analytics services in dependency order."""
-        as_of = self._clock.today()
-        facilities = self._repo.list_facilities()
-        medicines = self._repo.list_medicines()
-        batches = self._repo.list_batches()
-        inbound = self._repo.list_inbound()
-        forecasts = forecast_network(
-            facilities, medicines, batches, self._repo.list_consumption(), as_of, self._f_params
-        )
+        inputs = self._load_snapshot_inputs()
+        forecasts = self._forecast_snapshot(inputs)
         expiry = assess_expiry(
-            facilities, batches, forecasts, as_of, self._e_params, self._t_limits
+            ExpiryRequest(
+                inputs.facilities,
+                inputs.batches,
+                forecasts,
+                inputs.as_of,
+                self._params.expiry,
+                self._params.transfer,
+            )
         )
-        pending, merged = self._merge_proposals(facilities, medicines, batches, forecasts, inbound)
-        procurement = plan_procurement(
-            facilities, medicines, forecasts, pending, inbound, as_of, self._p_params
+        pending, merged = self._merge_proposals(inputs, forecasts)
+        procurement = self._plan_snapshot_procurement(inputs, forecasts, pending)
+        summary = self._build_snapshot_summary(
+            version, inputs, (expiry, forecasts, merged, procurement)
         )
-        summary = build_dashboard_summary(
-            version,
-            as_of,
-            facilities,
-            medicines,
-            expiry,
-            forecasts,
-            merged,
-            procurement,
-            self._approved_wastage,
+        return NetworkSnapshot(
+            version, inputs.as_of, forecasts, expiry, merged, procurement, summary
         )
-        return NetworkSnapshot(version, as_of, forecasts, expiry, merged, procurement, summary)
+
+    def _load_snapshot_inputs(self) -> _SnapshotInputs:
+        """Fetch raw domain records from the repository for one snapshot."""
+        return _SnapshotInputs(
+            as_of=self._clock.today(),
+            facilities=self._repo.list_facilities(),
+            medicines=self._repo.list_medicines(),
+            batches=self._repo.list_batches(),
+            inbound=self._repo.list_inbound(),
+        )
+
+    def _forecast_snapshot(self, inputs: _SnapshotInputs) -> dict[tuple[str, str], ItemForecast]:
+        """Compute demand forecasts for all pairs in the snapshot."""
+        return forecast_network(
+            NetworkForecastInput(
+                inputs.facilities,
+                inputs.medicines,
+                inputs.batches,
+                self._repo.list_consumption(),
+                inputs.as_of,
+                self._params.forecast,
+            )
+        )
+
+    def _plan_snapshot_procurement(
+        self,
+        inputs: _SnapshotInputs,
+        forecasts: dict[tuple[str, str], ItemForecast],
+        pending: list[TransferProposal],
+    ) -> list[ProcurementRecommendation]:
+        """Compute procurement recommendations after considering pending transfers."""
+        return plan_procurement(
+            ProcurementRequest(
+                inputs.facilities,
+                inputs.medicines,
+                forecasts,
+                pending,
+                inputs.inbound,
+                inputs.as_of,
+                self._params.procurement,
+            )
+        )
+
+    def _build_snapshot_summary(
+        self,
+        version: int,
+        inputs: _SnapshotInputs,
+        results: tuple[
+            list[ExpiryAssessment],
+            dict[tuple[str, str], ItemForecast],
+            list[TransferProposal],
+            list[ProcurementRecommendation],
+        ],
+    ) -> DashboardSummary:
+        """Assemble executive dashboard summary metrics for a snapshot."""
+        expiry, forecasts, merged, procurement = results
+        return build_dashboard_summary(
+            SummaryRequest(
+                version,
+                inputs.as_of,
+                inputs.facilities,
+                inputs.medicines,
+                expiry,
+                forecasts,
+                merged,
+                procurement,
+                self._approved_wastage,
+            )
+        )
 
     def _merge_proposals(
-        self,
-        facilities: list[Facility],
-        medicines: list[Medicine],
-        batches: list[StockBatch],
-        forecasts: dict[tuple[str, str], ItemForecast],
-        inbound: list[InboundOrder],
+        self, inputs: _SnapshotInputs, forecasts: dict[tuple[str, str], ItemForecast]
     ) -> tuple[list[TransferProposal], list[TransferProposal]]:
         """Generate pending proposals and merge with previously decided ones."""
-        pending = propose_transfers(
-            facilities,
-            medicines,
-            batches,
+        tx_req = TransferRequest(
+            inputs.facilities,
+            inputs.medicines,
+            inputs.batches,
             forecasts,
-            inbound,
+            inputs.inbound,
             self._repo.list_rejected_pairs(),
             self._clock,
-            self._t_limits,
+            self._params.transfer,
         )
+        pending = propose_transfers(tx_req)
         decided = self._repo.list_decided_proposals()
         decided_ids = {prop.id for prop in decided}
         merged = [prop for prop in pending if prop.id not in decided_ids] + decided
@@ -161,12 +232,12 @@ class SupplyEngine:
         self, facility_id: str | None = None, medicine_id: str | None = None
     ) -> list[StockBatch]:
         """Return stock batches filtered optionally by facility or medicine."""
-        batches = self._repo.list_batches()
-        if facility_id is not None:
-            batches = [b for b in batches if b.facility_id == facility_id]
-        if medicine_id is not None:
-            batches = [b for b in batches if b.medicine_id == medicine_id]
-        return batches
+        return [
+            b
+            for b in self._repo.list_batches()
+            if (facility_id is None or b.facility_id == facility_id)
+            and (medicine_id is None or b.medicine_id == medicine_id)
+        ]
 
     def list_forecasts(
         self,
@@ -175,14 +246,26 @@ class SupplyEngine:
         risk: RiskLevel | None = None,
     ) -> list[ItemForecast]:
         """Return cached forecasts matching optional filters."""
-        items = list(self.snapshot().forecasts.values())
-        if facility_id is not None:
-            items = [item for item in items if item.facility_id == facility_id]
-        if medicine_id is not None:
-            items = [item for item in items if item.medicine_id == medicine_id]
-        if risk is not None:
-            items = [item for item in items if item.risk == risk]
+        items = [
+            fc
+            for fc in self.snapshot().forecasts.values()
+            if self._matches_forecast(fc, facility_id, medicine_id, risk)
+        ]
         return sorted(items, key=self._forecast_sort_key)
+
+    @staticmethod
+    def _matches_forecast(
+        fc: ItemForecast,
+        facility_id: str | None,
+        medicine_id: str | None,
+        risk: RiskLevel | None,
+    ) -> bool:
+        """Return True when `fc` satisfies all active forecast filters."""
+        if facility_id is not None and fc.facility_id != facility_id:
+            return False
+        if medicine_id is not None and fc.medicine_id != medicine_id:
+            return False
+        return risk is None or fc.risk == risk
 
     @staticmethod
     def _forecast_sort_key(item: ItemForecast) -> tuple[float, str, str]:
@@ -194,19 +277,17 @@ class SupplyEngine:
         self, facility_id: str | None = None, medicine_id: str | None = None
     ) -> list[ExpiryAssessment]:
         """Return batch expiry assessments matching optional filters."""
-        items = self.snapshot().expiry
-        if facility_id is not None:
-            items = [item for item in items if item.facility_id == facility_id]
-        if medicine_id is not None:
-            items = [item for item in items if item.medicine_id == medicine_id]
-        return items
+        return [
+            item
+            for item in self.snapshot().expiry
+            if (facility_id is None or item.facility_id == facility_id)
+            and (medicine_id is None or item.medicine_id == medicine_id)
+        ]
 
     def list_proposals(self, status: TransferStatus | None = None) -> list[TransferProposal]:
         """Return transfer proposals optionally filtered by status."""
         items = self.snapshot().proposals
-        if status is not None:
-            items = [item for item in items if item.status == status]
-        return items
+        return items if status is None else [item for item in items if item.status == status]
 
     def list_procurement(self) -> list[ProcurementRecommendation]:
         """Return procurement recommendations from the current snapshot."""
@@ -229,7 +310,7 @@ class SupplyEngine:
             ),
             None,
         )
-        return build_insight(
+        req = InsightRequest(
             facility,
             medicine,
             snap.forecasts[(facility.id, medicine.id)],
@@ -239,9 +320,10 @@ class SupplyEngine:
             snap.proposals,
             proc,
             snap.as_of,
-            self._t_limits,
+            self._params.transfer,
             self._settings,
         )
+        return build_insight(req)
 
     def approve_transfer(self, proposal_id: str, reviewer: str, reason: str) -> TransferProposal:
         """Approve a pending transfer, deduct donor batch stock, and record inbound transit."""

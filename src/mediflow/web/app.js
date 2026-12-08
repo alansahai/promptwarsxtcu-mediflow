@@ -20,7 +20,6 @@ async function refreshAll() {
     fetchJson("/api/v1/transfers/proposals?limit=500"),
     fetchJson("/api/v1/procurement/recommendations?limit=500"),
   ]);
-
   state.summary = summary;
   state.facilities = facRes.items;
   state.medicines = medRes.items;
@@ -28,7 +27,6 @@ async function refreshAll() {
   state.expiry = expRes.items;
   state.proposals = propRes.items;
   state.procurement = procRes.items;
-
   renderHeader(summary);
   populateSelectors();
   renderHeatmap();
@@ -53,47 +51,44 @@ function setupShowMore(prefix, limitKey, step, renderFn) {
   });
 }
 
+async function handleSpikeSubmit(event) {
+  event.preventDefault();
+  const feedback = byId("spike-feedback");
+  const submitBtn = byId("spike-submit");
+  submitBtn.disabled = true;
+  try {
+    const payload = {
+      facility_id: byId("spike-facility").value,
+      medicine_id: byId("spike-medicine").value,
+      extra_units_per_day: Number(byId("spike-units").value),
+      days: Number(byId("spike-days").value),
+    };
+    const res = await fetchJson("/api/v1/simulate/consumption-spike", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const tail = res.days_to_stockout !== null ? ` (${res.days_to_stockout.toFixed(1)}d cover).` : ".";
+    feedback.textContent = `Injected +${res.units_injected} units over ${res.days}d at ${res.facility_id} for ${res.medicine_id}: new risk ${res.risk}${tail}`;
+    announce(feedback.textContent);
+    await refreshAll();
+  } catch (err) {
+    feedback.textContent = `Simulation error: ${err.message}`;
+    announce(feedback.textContent);
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
 function setupControls() {
   byId("proposal-status-filter").addEventListener("change", () => renderProposals(refreshAll));
   byId("filter-risk").addEventListener("change", renderForecastTable);
   byId("filter-facility").addEventListener("change", renderForecastTable);
   byId("sort-forecast").addEventListener("change", renderForecastTable);
-
   setupShowMore("forecast", "forecastLimit", 40, renderForecastTable);
   setupShowMore("expiry", "expiryLimit", 20, renderExpiryTable);
   setupShowMore("procurement", "procurementLimit", 20, renderProcurementTable);
-
-  byId("spike-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const feedback = byId("spike-feedback");
-    const submitBtn = byId("spike-submit");
-    submitBtn.disabled = true;
-    try {
-      const payload = {
-        facility_id: byId("spike-facility").value,
-        medicine_id: byId("spike-medicine").value,
-        extra_units_per_day: Number(byId("spike-units").value),
-        days: Number(byId("spike-days").value),
-      };
-      const res = await fetchJson("/api/v1/simulate/consumption-spike", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const msg =
-        `Injected +${res.units_injected} units over ${res.days}d at ${res.facility_id} ` +
-        `for ${res.medicine_id}: new risk ${res.risk}` +
-        (res.days_to_stockout !== null ? ` (${res.days_to_stockout.toFixed(1)}d cover).` : ".");
-      feedback.textContent = msg;
-      announce(msg);
-      await refreshAll();
-    } catch (err) {
-      feedback.textContent = `Simulation error: ${err.message}`;
-      announce(feedback.textContent);
-    } finally {
-      submitBtn.disabled = false;
-    }
-  });
+  byId("spike-form").addEventListener("submit", handleSpikeSubmit);
 }
 
 document.addEventListener("DOMContentLoaded", async () => {

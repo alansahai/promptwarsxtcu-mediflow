@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from mediflow.config import forecast_params
 from mediflow.domain.models import ConsumptionRecord, RiskLevel, StockBatch
-from mediflow.services.forecasting import forecast_pair
+from mediflow.services.forecasting import ForecastPairInput, forecast_pair
 
 
 def _batch(fac_id: str, med_id: str, qty: int, expiry: date, suffix: str = "1") -> StockBatch:
@@ -36,12 +36,14 @@ def test_forecast_zero_demand_returns_none_days_and_low_risk(sim_date: date) -> 
     """Zero consumption must produce None days_to_stockout and LOW risk."""
     params = forecast_params()
     fc = forecast_pair(
-        facility_id="FAC-A",
-        medicine_id="MED-X",
-        batches=[_batch("FAC-A", "MED-X", 25, sim_date + timedelta(days=60))],
-        records=[],
-        as_of=sim_date,
-        params=params,
+        ForecastPairInput(
+            facility_id="FAC-A",
+            medicine_id="MED-X",
+            batches=[_batch("FAC-A", "MED-X", 25, sim_date + timedelta(days=60))],
+            records=[],
+            as_of=sim_date,
+            params=params,
+        )
     )
     assert fc.usable_stock == 25
     assert fc.average_daily_demand == 0.0
@@ -59,7 +61,7 @@ def test_forecast_excludes_expired_stock_from_usable_balance(sim_date: date) -> 
         _batch("FAC-A", "MED-X", 4, sim_date + timedelta(days=20), suffix="OK"),
     ]
     records = _records("FAC-A", "MED-X", sim_date, [2] * 30)
-    fc = forecast_pair("FAC-A", "MED-X", batches, records, sim_date, params)
+    fc = forecast_pair(ForecastPairInput("FAC-A", "MED-X", batches, records, sim_date, params))
     assert fc.usable_stock == 4
     assert fc.expired_stock == 50
     assert fc.days_to_stockout is not None
@@ -72,12 +74,14 @@ def test_forecast_detects_upward_trend(sim_date: date) -> None:
     params = forecast_params()
     values = [1 + (idx // 7) for idx in range(28)]
     fc = forecast_pair(
-        "FAC-A",
-        "MED-X",
-        [_batch("FAC-A", "MED-X", 60, sim_date + timedelta(days=90))],
-        _records("FAC-A", "MED-X", sim_date, values),
-        sim_date,
-        params,
+        ForecastPairInput(
+            "FAC-A",
+            "MED-X",
+            [_batch("FAC-A", "MED-X", 60, sim_date + timedelta(days=90))],
+            _records("FAC-A", "MED-X", sim_date, values),
+            sim_date,
+            params,
+        )
     )
     assert fc.trend_per_day > 0.0
     assert fc.average_daily_demand > 2.0
@@ -89,20 +93,24 @@ def test_forecast_detects_recent_spike_and_penalizes_confidence(sim_date: date) 
     steady = [2] * 28
     surged = steady + [10, 10, 10]
     fc_steady = forecast_pair(
-        "FAC-A",
-        "MED-X",
-        [_batch("FAC-A", "MED-X", 30, sim_date + timedelta(days=90))],
-        _records("FAC-A", "MED-X", sim_date, steady),
-        sim_date,
-        params,
+        ForecastPairInput(
+            "FAC-A",
+            "MED-X",
+            [_batch("FAC-A", "MED-X", 30, sim_date + timedelta(days=90))],
+            _records("FAC-A", "MED-X", sim_date, steady),
+            sim_date,
+            params,
+        )
     )
     fc_spike = forecast_pair(
-        "FAC-A",
-        "MED-X",
-        [_batch("FAC-A", "MED-X", 30, sim_date + timedelta(days=90))],
-        _records("FAC-A", "MED-X", sim_date, surged),
-        sim_date,
-        params,
+        ForecastPairInput(
+            "FAC-A",
+            "MED-X",
+            [_batch("FAC-A", "MED-X", 30, sim_date + timedelta(days=90))],
+            _records("FAC-A", "MED-X", sim_date, surged),
+            sim_date,
+            params,
+        )
     )
     assert not fc_steady.spike_detected
     assert fc_spike.spike_detected
@@ -114,20 +122,24 @@ def test_forecast_sparse_history_scales_confidence_down(sim_date: date) -> None:
     """A brand-new medicine with 3 days of history has lower confidence than 30 days."""
     params = forecast_params()
     fc_sparse = forecast_pair(
-        "FAC-A",
-        "MED-NEW",
-        [_batch("FAC-A", "MED-NEW", 20, sim_date + timedelta(days=90))],
-        _records("FAC-A", "MED-NEW", sim_date, [2, 2, 2]),
-        sim_date,
-        params,
+        ForecastPairInput(
+            "FAC-A",
+            "MED-NEW",
+            [_batch("FAC-A", "MED-NEW", 20, sim_date + timedelta(days=90))],
+            _records("FAC-A", "MED-NEW", sim_date, [2, 2, 2]),
+            sim_date,
+            params,
+        )
     )
     fc_full = forecast_pair(
-        "FAC-A",
-        "MED-NEW",
-        [_batch("FAC-A", "MED-NEW", 20, sim_date + timedelta(days=90))],
-        _records("FAC-A", "MED-NEW", sim_date, [2] * 30),
-        sim_date,
-        params,
+        ForecastPairInput(
+            "FAC-A",
+            "MED-NEW",
+            [_batch("FAC-A", "MED-NEW", 20, sim_date + timedelta(days=90))],
+            _records("FAC-A", "MED-NEW", sim_date, [2] * 30),
+            sim_date,
+            params,
+        )
     )
     assert fc_sparse.confidence < fc_full.confidence
     assert params.confidence_min <= fc_sparse.confidence <= params.confidence_max
@@ -137,12 +149,14 @@ def test_forecast_zero_usable_stock_with_demand_is_critical(sim_date: date) -> N
     """Zero usable stock with active consumption yields 0 days to stockout and CRITICAL."""
     params = forecast_params()
     fc = forecast_pair(
-        "FAC-A",
-        "MED-X",
-        [],
-        _records("FAC-A", "MED-X", sim_date, [3] * 20),
-        sim_date,
-        params,
+        ForecastPairInput(
+            "FAC-A",
+            "MED-X",
+            [],
+            _records("FAC-A", "MED-X", sim_date, [3] * 20),
+            sim_date,
+            params,
+        )
     )
     assert fc.days_to_stockout == 0.0
     assert fc.stockout_date == sim_date
@@ -154,12 +168,14 @@ def test_forecast_downward_trend_and_weekday_clamping(sim_date: date) -> None:
     params = forecast_params()
     values = [max(1, 15 - (idx // 2)) for idx in range(28)]
     fc = forecast_pair(
-        "FAC-A",
-        "MED-X",
-        [_batch("FAC-A", "MED-X", 100, sim_date + timedelta(days=90))],
-        _records("FAC-A", "MED-X", sim_date, values),
-        sim_date,
-        params,
+        ForecastPairInput(
+            "FAC-A",
+            "MED-X",
+            [_batch("FAC-A", "MED-X", 100, sim_date + timedelta(days=90))],
+            _records("FAC-A", "MED-X", sim_date, values),
+            sim_date,
+            params,
+        )
     )
     assert fc.trend_per_day < 0.0
     assert fc.risk == RiskLevel.LOW
@@ -170,11 +186,13 @@ def test_forecast_handles_long_history_with_weekday_variation(sim_date: date) ->
     params = forecast_params()
     values = [10 if idx % 7 == 0 else 1 for idx in range(56)]
     fc = forecast_pair(
-        "FAC-A",
-        "MED-X",
-        [_batch("FAC-A", "MED-X", 80, sim_date + timedelta(days=90))],
-        _records("FAC-A", "MED-X", sim_date, values),
-        sim_date,
-        params,
+        ForecastPairInput(
+            "FAC-A",
+            "MED-X",
+            [_batch("FAC-A", "MED-X", 80, sim_date + timedelta(days=90))],
+            _records("FAC-A", "MED-X", sim_date, values),
+            sim_date,
+            params,
+        )
     )
     assert max(fc.daily_forecast) > min(fc.daily_forecast)

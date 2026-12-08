@@ -139,9 +139,10 @@ Optional `.env` configuration (copy `.env.example` to `.env`):
 
 ```bash
 make lint       # ruff check . && ruff format --check .
+make lint-js    # npx --yes eslint src/mediflow/web/*.js
 make typecheck  # mypy src (strict mode)
 make quality    # python scripts/check_function_length.py (0 functions > 30 lines)
-make test       # pytest --cov (53 tests, ~98% coverage)
+make test       # pytest --cov (55 tests, ~98% coverage)
 ```
 
 ---
@@ -151,6 +152,62 @@ make test       # pytest --cov (53 tests, ~98% coverage)
 - **Security:** Strict Pydantic `extra="forbid"` schemas, regex-validated IDs/reviewer names, CSP (`script-src 'self'`, `style-src 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, restrictive CORS, 64 KB body limit, sliding-window mutation rate limiting (`20/60s`), zero `innerHTML` usage, and non-leaking error envelopes.
 - **Efficiency:** Version-keyed `NetworkSnapshot` caching avoids per-row recomputation; min-heap urgency matching + pre-sorted donor batches avoid `O(n^2)` cross-network brute force; paginated endpoints and GZip compression.
 - **Accessibility:** Semantic landmarks, skip-to-content link, keyboard-trapped modal drawer (`Esc` to close, focus return), ARIA live announcements, icons + text on every risk badge (never colour-only), `<caption>`/`scope` on all tables, SVG chart `role="img"` + text summary, responsive down to `360px`, and `prefers-reduced-motion` / `prefers-color-scheme` support.
+
+---
+
+## Project Structure
+
+Each Python and frontend module owns a single responsibility:
+
+- `src/mediflow/main.py` — FastAPI application factory, security/CORS/GZip middleware, body limit, and top-level error handler.
+- `src/mediflow/api/deps.py` — Sliding-window rate limiter, pagination/filter dependencies, and engine injection.
+- `src/mediflow/api/routes.py` — Versioned `/api/v1` REST endpoints for dashboard data, transfers, simulation, and insights.
+- `src/mediflow/api/schemas.py` — Strict Pydantic (`extra="forbid"`) request, query, error, and pagination schemas.
+- `src/mediflow/config/constants.py` — Simulation date, forecasting horizons, risk thresholds, and validation regex bounds.
+- `src/mediflow/config/catalogue.py` — Regional facility coordinates, essential medicine master catalogue, and demo demand rates.
+- `src/mediflow/config/params.py` — Frozen parameter dataclasses, `EngineParams`, `.env` loader, `AppSettings`, and logging configuration.
+- `src/mediflow/domain/enums.py` — Core domain enumerations (`FacilityType`, `RiskLevel`, `ExpiryAction`, `TransferStatus`, `Urgency`).
+- `src/mediflow/domain/clock.py` — Deterministic simulation clock abstraction (`Clock`, `FixedClock`).
+- `src/mediflow/domain/exceptions.py` — Domain error hierarchy (`MediFlowError`, `NotFoundError`, `ValidationError`, `ConflictError`, `RateLimitError`).
+- `src/mediflow/domain/models.py` — Core domain entities (`Facility`, `Medicine`, `StockBatch`, `ItemForecast`, `TransferProposal`, `DashboardSummary`).
+- `src/mediflow/domain/insights.py` — Decision explanation payload models (`ProjectionPoint`, `Insight`).
+- `src/mediflow/data/interface.py` — Thread-safe repository interface (`AbstractRepository`).
+- `src/mediflow/data/repository.py` — Version-tracked in-memory repository (`InMemoryRepository`) with `RLock`.
+- `src/mediflow/data/seed.py` — Reproducible seeding entry point uniting the demo story and regional network.
+- `src/mediflow/data/seed_network.py` — Deterministic 90-day regional network history and batch generator.
+- `src/mediflow/services/utils.py` — Shared Haversine distance, transit-time, and active-inbound calculation helpers.
+- `src/mediflow/services/forecast_math.py` — Hybrid WMA, damped OLS trend, weekday factor, and spike projection math.
+- `src/mediflow/services/forecasting.py` — Per-pair and network demand forecasting and stockout classification.
+- `src/mediflow/services/expiry.py` — Day-by-day FEFO batch consumption simulation and wastage risk assessment.
+- `src/mediflow/services/redistribution_scoring.py` — Transfer quantity bounds, timeline feasibility checks, and 0-100 scoring.
+- `src/mediflow/services/redistribution.py` — Priority-queue receiver-to-batch transfer matching (`O(R log R + B log B)`).
+- `src/mediflow/services/procurement.py` — Safety-stock, reorder-point, and transfer-aware purchase order calculator.
+- `src/mediflow/services/gemini_adapter.py` — Optional non-PII Gemini REST rewrite client with silent fallback.
+- `src/mediflow/services/explain.py` — Deterministic decision rationale builder, block-reason diagnosis, and 30-day projection.
+- `src/mediflow/services/summary.py` — Dashboard KPI aggregator (`items_at_risk`, `stockouts_addressable`, `wastage_avoided`).
+- `src/mediflow/services/engine.py` — `SnapshotCache` and `SupplyEngine` orchestrating analytics, approvals, and simulations.
+- `src/mediflow/web/api.js` — Shared state, DOM helpers, accessibility announcements, and `fetchJson` client.
+- `src/mediflow/web/drawer.js` — Insight drawer population, accessible SVG projection chart, and keyboard focus trap.
+- `src/mediflow/web/render.js` — Header KPIs, heatmap matrix, proposals table, and paginated data tables.
+- `src/mediflow/web/app.js` — Dashboard bootstrap, filter controls, Show-More pagination, and spike simulation handler.
+
+---
+
+## Contributing & Quality Checks
+
+Before committing changes, run all automated checks (`make check`):
+
+```bash
+make lint       # ruff check . && ruff format --check .
+make lint-js    # npx --yes eslint src/mediflow/web/*.js (const/let, ===, <= 30 lines/fn)
+make typecheck  # mypy src (strict mode)
+make quality    # python scripts/check_function_length.py (0 functions > 30 lines)
+make test       # pytest --cov (55+ tests, ~98% coverage)
+```
+
+Code standards enforced across reviews:
+- Keep Python functions `<= 30` lines, cyclomatic complexity at Radon grade A or B (`CC <= 10`), and `<= 4` parameters (use frozen request/config dataclasses).
+- Keep JavaScript modules ES2022 with `const`/`let` only, `===` comparisons, JSDoc comments on all exports, and `<= 30` lines per function.
 
 ---
 

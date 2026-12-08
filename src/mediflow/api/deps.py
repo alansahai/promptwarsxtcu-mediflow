@@ -1,20 +1,78 @@
-"""FastAPI dependencies, sliding-window rate limiter, and generic pagination."""
+"""FastAPI dependencies, sliding-window rate limiter, query bundles, and pagination."""
 
 import threading
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
-from typing import TypeVar
+from dataclasses import dataclass
+from typing import Annotated, TypeVar
 
-from fastapi import Request
+from fastapi import Query, Request
 
 from mediflow.api.schemas import PaginatedResponse
-from mediflow.config import AppSettings
+from mediflow.config import (
+    DEFAULT_PAGE_SIZE,
+    FACILITY_ID_PATTERN,
+    MAX_PAGE_OFFSET,
+    MAX_PAGE_SIZE,
+    MEDICINE_ID_PATTERN,
+    AppSettings,
+)
 from mediflow.domain.exceptions import RateLimitError
-from mediflow.domain.models import HealthStatus
+from mediflow.domain.models import HealthStatus, RiskLevel
 from mediflow.services.engine import SupplyEngine
 
 ItemT = TypeVar("ItemT")
+FacilityQuery = Annotated[str | None, Query(pattern=FACILITY_ID_PATTERN)]
+MedicineQuery = Annotated[str | None, Query(pattern=MEDICINE_ID_PATTERN)]
+LimitQuery = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
+OffsetQuery = Annotated[int, Query(ge=0, le=MAX_PAGE_OFFSET)]
+
+
+@dataclass(frozen=True, slots=True)
+class PageParams:
+    """Validated limit/offset pagination window."""
+
+    limit: int
+    offset: int
+
+
+@dataclass(frozen=True, slots=True)
+class PairFilters:
+    """Optional facility and medicine query filters."""
+
+    facility_id: str | None = None
+    medicine_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ForecastFilters:
+    """Optional facility, medicine, and risk query filters for forecasts."""
+
+    facility: str | None = None
+    medicine: str | None = None
+    risk: RiskLevel | None = None
+
+
+def get_page_params(limit: LimitQuery = DEFAULT_PAGE_SIZE, offset: OffsetQuery = 0) -> PageParams:
+    """Resolve and validate limit/offset query parameters."""
+    return PageParams(limit=limit, offset=offset)
+
+
+def get_pair_filters(
+    facility_id: FacilityQuery = None, medicine_id: MedicineQuery = None
+) -> PairFilters:
+    """Resolve optional facility_id and medicine_id query parameters."""
+    return PairFilters(facility_id=facility_id, medicine_id=medicine_id)
+
+
+def get_forecast_filters(
+    facility: FacilityQuery = None,
+    medicine: MedicineQuery = None,
+    risk: RiskLevel | None = None,
+) -> ForecastFilters:
+    """Resolve optional facility, medicine, and risk query parameters."""
+    return ForecastFilters(facility=facility, medicine=medicine, risk=risk)
 
 
 class SlidingWindowRateLimiter:
@@ -68,10 +126,10 @@ def enforce_mutation_rate_limit(request: Request) -> None:
     limiter.check(client_host)
 
 
-def paginate(items: list[ItemT], limit: int, offset: int) -> PaginatedResponse[ItemT]:
+def paginate(items: list[ItemT], page: PageParams) -> PaginatedResponse[ItemT]:
     """Slice a typed list into a standardized PaginatedResponse."""
-    sliced = items[offset : offset + limit]
-    return PaginatedResponse(items=sliced, total=len(items), limit=limit, offset=offset)
+    sliced = items[page.offset : page.offset + page.limit]
+    return PaginatedResponse(items=sliced, total=len(items), limit=page.limit, offset=page.offset)
 
 
 def build_health_status(engine: SupplyEngine) -> HealthStatus:

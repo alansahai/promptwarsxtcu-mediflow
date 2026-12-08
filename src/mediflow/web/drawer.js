@@ -9,6 +9,16 @@ import {
   state,
 } from "./api.js";
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CHART_DIMS = { w: 480, h: 210, padL: 42, padR: 16, padT: 18, padB: 34 };
+
+/**
+ * Fetch decision intelligence for a facility-medicine pair and open the drawer.
+ * @param {string} facilityId - Target facility identifier.
+ * @param {string} medicineId - Target medicine identifier.
+ * @param {HTMLElement | null} [triggerEl] - Trigger element to restore focus on close.
+ * @returns {Promise<void>} Resolves once the drawer is populated and shown.
+ */
 export async function openInsightDrawer(facilityId, medicineId, triggerEl) {
   state.lastFocusedElement = triggerEl || document.activeElement;
   try {
@@ -22,7 +32,7 @@ export async function openInsightDrawer(facilityId, medicineId, triggerEl) {
   }
 }
 
-export function closeDrawer() {
+function closeDrawer() {
   byId("insight-drawer").hidden = true;
   byId("drawer-backdrop").hidden = true;
   if (state.lastFocusedElement && typeof state.lastFocusedElement.focus === "function") {
@@ -34,77 +44,68 @@ function populateDrawer(insight) {
   byId("drawer-title").textContent =
     `${insight.facility_id} — ${medicineLabel(insight.medicine_id)}`;
   byId("drawer-subtitle").textContent = facilityLabel(insight.facility_id);
-
   const riskBadge = byId("drawer-risk-badge");
   const meta = RISK_META[insight.risk] || { icon: "?", label: insight.risk };
   riskBadge.className = `risk-badge risk-${insight.risk}`;
   riskBadge.textContent = `${meta.icon} ${meta.label}`;
-
   byId("drawer-action-badge").textContent = `Recommended: ${insight.recommended_action}`;
   byId("drawer-source-badge").textContent = `Explainer: ${insight.explanation_source}`;
   byId("drawer-explanation").textContent = insight.explanation;
+  setBlockReason(insight.block_reason);
+  renderDrawerMetrics(insight);
+  renderDrawerDrivers(insight.drivers);
+  renderProjectionChart(insight);
+}
 
+function setBlockReason(reason) {
   const blockEl = byId("drawer-block-reason");
-  if (insight.block_reason) {
-    blockEl.hidden = false;
-    blockEl.textContent = `Transfer constraint: ${insight.block_reason}`;
-  } else {
-    blockEl.hidden = true;
-    blockEl.textContent = "";
-  }
+  blockEl.hidden = !reason;
+  blockEl.textContent = reason ? `Transfer constraint: ${reason}` : "";
+}
 
+function renderDrawerMetrics(insight) {
   const metricsDl = byId("drawer-metrics");
   metricsDl.replaceChildren();
-  const metricPairs = [
+  const days =
+    insight.days_to_stockout === null ? "N/A" : `${insight.days_to_stockout.toFixed(1)} d`;
+  const pairs = [
     ["Usable Stock", `${insight.usable_stock} units`],
     ["Avg Demand", `${insight.average_daily_demand.toFixed(2)} / day`],
-    [
-      "Days to Stockout",
-      insight.days_to_stockout === null ? "N/A" : `${insight.days_to_stockout.toFixed(1)} d`,
-    ],
+    ["Days to Stockout", days],
     ["Confidence", `${Math.round(insight.confidence * 100)}%`],
     ["Transfer Inbound", `${insight.transfer_quantity} units`],
     ["Procure Qty", `${insight.procurement_quantity} units`],
   ];
-  for (const [label, val] of metricPairs) {
+  for (const [label, val] of pairs) {
     const box = el("div", "metric-item");
     box.appendChild(el("dt", "", label));
     box.appendChild(el("dd", "", val));
     metricsDl.appendChild(box);
   }
-
-  const driverList = byId("drawer-drivers");
-  driverList.replaceChildren();
-  for (const bullet of insight.drivers) {
-    driverList.appendChild(el("li", "", bullet));
-  }
-  renderProjectionChart(insight);
 }
 
-function renderProjectionChart(insight) {
-  const container = byId("drawer-chart-container");
-  container.replaceChildren();
-  const points = insight.projection || [];
-  if (points.length === 0) {
-    container.textContent = "No projection points available.";
-    return;
+function renderDrawerDrivers(drivers) {
+  const driverList = byId("drawer-drivers");
+  driverList.replaceChildren();
+  for (const bullet of drivers) {
+    driverList.appendChild(el("li", "", bullet));
   }
+}
 
-  const svgNs = "http://www.w3.org/2000/svg";
-  const width = 480;
-  const height = 210;
-  const padL = 42;
-  const padR = 16;
-  const padT = 18;
-  const padB = 34;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+function addSvg(parent, tag, attrs, textContent) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, String(v));
+  }
+  if (textContent !== undefined) {
+    node.textContent = String(textContent);
+  }
+  parent.appendChild(node);
+  return node;
+}
 
-  const arrivalDay = insight.transfer_arrival
-    ? Math.max(0, Math.round((new Date(insight.transfer_arrival) - new Date(points[0].on)) / 86400000))
-    : null;
-
-  const transferSeries = [];
+function computeTransferSeries(insight, points, arrivalDay) {
+  const series = [];
   let simStock = points[0].stock;
   for (let i = 0; i < points.length; i += 1) {
     const p = points[i];
@@ -116,72 +117,98 @@ function renderProjectionChart(insight) {
     if (arrivalDay !== null && insight.transfer_quantity > 0 && p.day === arrivalDay) {
       simStock += insight.transfer_quantity;
     }
-    transferSeries.push(simStock);
+    series.push(simStock);
   }
+  return series;
+}
 
-  const maxStock = Math.max(10, ...points.map((p) => p.stock), ...transferSeries);
-  const maxDay = Math.max(1, points[points.length - 1].day);
-  const xFor = (day) => padL + (day / maxDay) * plotW;
-  const yFor = (stock) => padT + plotH - (stock / maxStock) * plotH;
+function buildChartAxes(svg, maxStock, maxDay) {
+  const { w, h, padL, padR, padT, padB } = CHART_DIMS;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const xAxis = { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH };
+  const yAxis = { x1: padL, y1: padT, x2: padL, y2: padT + plotH };
+  addSvg(svg, "line", { ...xAxis, stroke: "#7c8ea0", "stroke-width": 1.2 });
+  addSvg(svg, "line", { ...yAxis, stroke: "#7c8ea0", "stroke-width": 1.2 });
+  addSvg(svg, "text", { x: 6, y: padT + 10, fill: "currentColor", "font-size": 10 }, Math.round(maxStock));
+  addSvg(svg, "text", { x: 18, y: padT + plotH, fill: "currentColor", "font-size": 10 }, "0");
+  addSvg(svg, "text", { x: padL, y: h - 8, fill: "currentColor", "font-size": 10 }, "Day 0");
+  addSvg(svg, "text", { x: padL + plotW - 36, y: h - 8, fill: "currentColor", "font-size": 10 }, `Day ${maxDay}`);
+}
 
-  const svg = document.createElementNS(svgNs, "svg");
-  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  svg.setAttribute("role", "img");
-  svg.setAttribute(
-    "aria-label",
-    `30-day stock projection chart for ${insight.facility_id} ${insight.medicine_id}`
+function drawVerticalMarker(svg, xVal, label, spec) {
+  const yEnd = CHART_DIMS.h - CHART_DIMS.padB;
+  addSvg(svg, "line", {
+    x1: xVal,
+    y1: CHART_DIMS.padT,
+    x2: xVal,
+    y2: yEnd,
+    stroke: spec.color,
+    "stroke-width": 1.3,
+    "stroke-dasharray": spec.dash,
+  });
+  addSvg(
+    svg,
+    "text",
+    { x: Math.min(xVal + 4, CHART_DIMS.w - spec.offset), y: spec.y, fill: spec.color, "font-size": 10 },
+    label
   );
+}
 
-  const addSvg = (tag, attrs, textContent) => {
-    const node = document.createElementNS(svgNs, tag);
-    for (const [k, v] of Object.entries(attrs)) {
-      node.setAttribute(k, String(v));
-    }
-    if (textContent !== undefined) {
-      node.textContent = textContent;
-    }
-    svg.appendChild(node);
-    return node;
-  };
-
-  addSvg("line", { x1: padL, y1: padT + plotH, x2: padL + plotW, y2: padT + plotH, stroke: "#7c8ea0", "stroke-width": 1.2 });
-  addSvg("line", { x1: padL, y1: padT, x2: padL, y2: padT + plotH, stroke: "#7c8ea0", "stroke-width": 1.2 });
-  addSvg("text", { x: 6, y: padT + 10, fill: "currentColor", "font-size": 10 }, Math.round(maxStock));
-  addSvg("text", { x: 18, y: padT + plotH, fill: "currentColor", "font-size": 10 }, "0");
-  addSvg("text", { x: padL, y: height - 8, fill: "currentColor", "font-size": 10 }, "Day 0");
-  addSvg("text", { x: padL + plotW - 36, y: height - 8, fill: "currentColor", "font-size": 10 }, `Day ${maxDay}`);
-
-  const basePath = points
-    .map((p, idx) => `${idx === 0 ? "M" : "L"}${xFor(p.day).toFixed(1)},${yFor(p.stock).toFixed(1)}`)
+function buildPolyline(points, xFor, yFor, valueAt) {
+  return points
+    .map((p, idx) => `${idx === 0 ? "M" : "L"}${xFor(p.day).toFixed(1)},${yFor(valueAt(idx, p)).toFixed(1)}`)
     .join(" ");
-  addSvg("path", { d: basePath, fill: "none", stroke: "#0f5c8a", "stroke-width": 2.4 });
+}
 
+function drawChartContent(svg, insight, points, ctx) {
+  const { arrivalDay, transferSeries, xFor, yFor, maxDay } = ctx;
+  const basePath = buildPolyline(points, xFor, yFor, (_i, p) => p.stock);
+  addSvg(svg, "path", { d: basePath, fill: "none", stroke: "#0f5c8a", "stroke-width": 2.4 });
   if (insight.transfer_quantity > 0 && arrivalDay !== null && arrivalDay <= maxDay) {
-    const txPath = points
-      .map((p, idx) => `${idx === 0 ? "M" : "L"}${xFor(p.day).toFixed(1)},${yFor(transferSeries[idx]).toFixed(1)}`)
-      .join(" ");
-    addSvg("path", { d: txPath, fill: "none", stroke: "#14633a", "stroke-width": 2, "stroke-dasharray": "5 4" });
-    const ax = xFor(arrivalDay);
-    addSvg("line", { x1: ax, y1: padT, x2: ax, y2: padT + plotH, stroke: "#14633a", "stroke-width": 1.3, "stroke-dasharray": "3 3" });
-    addSvg("text", { x: Math.min(ax + 4, width - 90), y: padT + 12, fill: "#14633a", "font-size": 10 }, `Transfer +${insight.transfer_quantity}`);
+    const txPath = buildPolyline(points, xFor, yFor, (i) => transferSeries[i]);
+    addSvg(svg, "path", { d: txPath, fill: "none", stroke: "#14633a", "stroke-width": 2, "stroke-dasharray": "5 4" });
+    drawVerticalMarker(svg, xFor(arrivalDay), `Transfer +${insight.transfer_quantity}`, { color: "#14633a", dash: "3 3", offset: 90, y: 30 });
   }
-
   if (insight.days_to_stockout !== null && insight.days_to_stockout <= maxDay) {
-    const sx = xFor(insight.days_to_stockout);
-    addSvg("line", { x1: sx, y1: padT, x2: sx, y2: padT + plotH, stroke: "#a61b1b", "stroke-width": 1.4, "stroke-dasharray": "4 3" });
-    addSvg("text", { x: Math.min(sx + 4, width - 85), y: padT + 26, fill: "#a61b1b", "font-size": 10 }, `Stockout (${insight.days_to_stockout.toFixed(1)}d)`);
+    drawVerticalMarker(svg, xFor(insight.days_to_stockout), `Stockout (${insight.days_to_stockout.toFixed(1)}d)`, { color: "#a61b1b", dash: "4 3", offset: 85, y: 44 });
   }
-
   if (insight.expiry_marker) {
     const expDay = Math.round((new Date(insight.expiry_marker) - new Date(points[0].on)) / 86400000);
     if (expDay >= 0 && expDay <= maxDay) {
-      const ex = xFor(expDay);
-      addSvg("line", { x1: ex, y1: padT, x2: ex, y2: padT + plotH, stroke: "#9c4a00", "stroke-width": 1.3, "stroke-dasharray": "2 2" });
-      addSvg("text", { x: Math.min(ex + 4, width - 75), y: padT + 40, fill: "#9c4a00", "font-size": 10 }, `Expiry (${expDay}d)`);
+      drawVerticalMarker(svg, xFor(expDay), `Expiry (${expDay}d)`, { color: "#9c4a00", dash: "2 2", offset: 75, y: 58 });
     }
   }
+}
 
+function renderProjectionChart(insight) {
+  const container = byId("drawer-chart-container");
+  container.replaceChildren();
+  const points = insight.projection || [];
+  if (points.length === 0) {
+    container.textContent = "No projection points available.";
+    return;
+  }
+  const arrivalDay = insight.transfer_arrival
+    ? Math.max(0, Math.round((new Date(insight.transfer_arrival) - new Date(points[0].on)) / 86400000))
+    : null;
+  const transferSeries = computeTransferSeries(insight, points, arrivalDay);
+  const maxStock = Math.max(10, ...points.map((p) => p.stock), ...transferSeries);
+  const maxDay = Math.max(1, points[points.length - 1].day);
+  const { w, h, padL, padR, padT, padB } = CHART_DIMS;
+  const xFor = (day) => padL + (day / maxDay) * (w - padL - padR);
+  const yFor = (stock) => padT + (h - padT - padB) - (stock / maxStock) * (h - padT - padB);
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `30-day stock projection chart for ${insight.facility_id} ${insight.medicine_id}`);
+  buildChartAxes(svg, maxStock, maxDay);
+  drawChartContent(svg, insight, points, { arrivalDay, transferSeries, xFor, yFor, maxDay });
   container.appendChild(svg);
+  updateChartSummary(insight);
+}
+
+function updateChartSummary(insight) {
   const parts = [
     `Baseline starts at ${insight.usable_stock} units`,
     insight.days_to_stockout !== null
@@ -197,11 +224,31 @@ function renderProjectionChart(insight) {
   byId("drawer-chart-summary").textContent = `${parts.join("; ")}.`;
 }
 
+function trapDrawerFocus(drawer, event) {
+  const focusables = drawer.querySelectorAll(
+    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+  );
+  if (focusables.length === 0) {
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+/**
+ * Bind close controls, Escape key dismissal, and Tab focus trapping for the insight drawer.
+ */
 export function setupDrawerKeyboard() {
   const drawer = byId("insight-drawer");
   byId("drawer-close").addEventListener("click", closeDrawer);
   byId("drawer-backdrop").addEventListener("click", closeDrawer);
-
   document.addEventListener("keydown", (event) => {
     if (drawer.hidden) {
       return;
@@ -209,24 +256,8 @@ export function setupDrawerKeyboard() {
     if (event.key === "Escape") {
       event.preventDefault();
       closeDrawer();
-      return;
-    }
-    if (event.key === "Tab") {
-      const focusables = drawer.querySelectorAll(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-      if (focusables.length === 0) {
-        return;
-      }
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
+    } else if (event.key === "Tab") {
+      trapDrawerFocus(drawer, event);
     }
   });
 }

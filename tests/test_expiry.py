@@ -11,7 +11,7 @@ from mediflow.domain.models import (
     RiskLevel,
     StockBatch,
 )
-from mediflow.services.expiry import assess_expiry
+from mediflow.services.expiry import ExpiryRequest, assess_expiry
 
 
 def _fac(fac_id: str, lat: float = 17.40, lon: float = 78.50) -> Facility:
@@ -63,7 +63,9 @@ def test_expiry_consumes_fefo_within_window_recommends_use_first(sim_date: date)
         expiry_date=sim_date + timedelta(days=40),
     )
     forecasts = {("FAC-A", "MED-X"): _fc("FAC-A", "MED-X", 30, 1.0)}
-    result = assess_expiry([fac], [batch], forecasts, sim_date, expiry_params(), transfer_limits())
+    result = assess_expiry(
+        ExpiryRequest([fac], [batch], forecasts, sim_date, expiry_params(), transfer_limits())
+    )
     assert len(result) == 1
     assert result[0].at_risk_quantity == 0
     assert result[0].projected_consumption == 30
@@ -89,7 +91,9 @@ def test_expiry_recommends_transfer_when_nearby_facility_has_higher_demand(
         ("FAC-A", "MED-X"): _fc("FAC-A", "MED-X", 4, 2.0, RiskLevel.CRITICAL),
     }
     result = assess_expiry(
-        [fac_b, fac_a], [batch], forecasts, sim_date, expiry_params(), transfer_limits()
+        ExpiryRequest(
+            [fac_b, fac_a], [batch], forecasts, sim_date, expiry_params(), transfer_limits()
+        )
     )
     assert result[0].at_risk_quantity == 24
     assert result[0].action == ExpiryAction.TRANSFER
@@ -112,7 +116,9 @@ def test_expiry_recommends_discount_or_return_when_no_transfer_target(sim_date: 
         ("FAC-FAR", "MED-X"): _fc("FAC-FAR", "MED-X", 5, 3.0, RiskLevel.CRITICAL),
     }
     result = assess_expiry(
-        [fac_b, fac_far], [batch], forecasts, sim_date, expiry_params(), transfer_limits()
+        ExpiryRequest(
+            [fac_b, fac_far], [batch], forecasts, sim_date, expiry_params(), transfer_limits()
+        )
     )
     assert result[0].at_risk_quantity == 30
     assert result[0].action == ExpiryAction.DISCOUNT_OR_RETURN
@@ -130,7 +136,9 @@ def test_expiry_already_expired_batch_has_zero_projected_use(sim_date: date) -> 
         expiry_date=sim_date - timedelta(days=3),
     )
     forecasts = {("FAC-A", "MED-Y"): _fc("FAC-A", "MED-Y", 0, 2.0)}
-    result = assess_expiry([fac], [batch], forecasts, sim_date, expiry_params(), transfer_limits())
+    result = assess_expiry(
+        ExpiryRequest([fac], [batch], forecasts, sim_date, expiry_params(), transfer_limits())
+    )
     assert result[0].days_to_expiry == -3
     assert result[0].projected_consumption == 0
     assert result[0].at_risk_quantity == 12

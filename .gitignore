@@ -19,4 +19,5 @@ coverage.xml
 .vscode/
 .vercel
 screenshots/
+node_modules/
 *.log

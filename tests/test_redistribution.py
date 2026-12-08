@@ -12,7 +12,7 @@ from mediflow.domain.models import (
     RiskLevel,
     StockBatch,
 )
-from mediflow.services.redistribution import propose_transfers
+from mediflow.services.redistribution import TransferRequest, propose_transfers
 
 
 def _fac(fac_id: str, lat: float, lon: float) -> Facility:
@@ -108,7 +108,9 @@ def test_redistribution_respects_donor_safety_reserve(sim_date: date) -> None:
         ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 18, 1.0, sim_date, std=0.0),
     }
     props = propose_transfers(
-        [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        TransferRequest(
+            [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        )
     )
     assert len(props) == 1
     assert props[0].quantity <= 8
@@ -152,7 +154,9 @@ def test_redistribution_prefers_earliest_usable_expiring_batch(sim_date: date) -
         ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 100, 0.5, sim_date),
     }
     props = propose_transfers(
-        [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        TransferRequest(
+            [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        )
     )
     assert props[0].batch_id == "B-B-SOON"
 
@@ -186,7 +190,9 @@ def test_redistribution_rejects_batch_beyond_max_distance(sim_date: date) -> Non
         ("FAC-FAR", "MED-X"): _fc("FAC-FAR", "MED-X", 120, 0.5, sim_date),
     }
     props = propose_transfers(
-        [fac_a, fac_far], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        TransferRequest(
+            [fac_a, fac_far], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        )
     )
     assert props == []
 
@@ -222,7 +228,9 @@ def test_redistribution_requires_arrival_before_stockout_and_usable_shelf_life(
         ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 50, 0.2, sim_date),
     }
     props = propose_transfers(
-        [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        TransferRequest(
+            [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        )
     )
     assert props == []
 
@@ -269,7 +277,7 @@ def test_redistribution_respects_vehicle_capacity_and_no_double_allocation(
         ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 120, 1.0, sim_date, std=0.0),
     }
     props = propose_transfers(
-        [fac_a, fac_c, fac_b], [med], batches, forecasts, [], set(), clock, limits
+        TransferRequest([fac_a, fac_c, fac_b], [med], batches, forecasts, [], set(), clock, limits)
     )
     assert all(p.quantity <= limits.vehicle_capacity for p in props)
     total_allocated = sum(p.quantity for p in props if p.donor_facility_id == "FAC-B")
@@ -326,7 +334,9 @@ def test_redistribution_allows_facility_as_both_donor_and_receiver_across_medici
         ("FAC-B", "MED-Y"): _fc("FAC-B", "MED-Y", 3, 1.5, sim_date),
     }
     props = propose_transfers(
-        [fac_a, fac_b], [med_x, med_y], batches, forecasts, [], set(), clock, transfer_limits()
+        TransferRequest(
+            [fac_a, fac_b], [med_x, med_y], batches, forecasts, [], set(), clock, transfer_limits()
+        )
     )
     receivers = {(p.receiver_facility_id, p.medicine_id) for p in props}
     donors = {(p.donor_facility_id, p.medicine_id) for p in props}
@@ -363,18 +373,22 @@ def test_redistribution_skips_rejected_pair_keys(sim_date: date) -> None:
         ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 80, 0.5, sim_date),
     }
     first = propose_transfers(
-        [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        TransferRequest(
+            [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        )
     )
     assert len(first) == 1
     suppressed = propose_transfers(
-        [fac_a, fac_b],
-        [med],
-        batches,
-        forecasts,
-        [],
-        {first[0].pair_key},
-        clock,
-        transfer_limits(),
+        TransferRequest(
+            [fac_a, fac_b],
+            [med],
+            batches,
+            forecasts,
+            [],
+            {first[0].pair_key},
+            clock,
+            transfer_limits(),
+        )
     )
     assert suppressed == []
 
@@ -416,21 +430,25 @@ def test_redistribution_rejecting_one_batch_suppresses_entire_lane(sim_date: dat
         ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 100, 0.5, sim_date),
     }
     first = propose_transfers(
-        [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        TransferRequest(
+            [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        )
     )
     assert len(first) == 1
     assert first[0].batch_id == "B-B-1"
     assert first[0].pair_key == "MED-X:FAC-B->FAC-A"
 
     after_reject = propose_transfers(
-        [fac_a, fac_b],
-        [med],
-        batches,
-        forecasts,
-        [],
-        {first[0].pair_key},
-        clock,
-        transfer_limits(),
+        TransferRequest(
+            [fac_a, fac_b],
+            [med],
+            batches,
+            forecasts,
+            [],
+            {first[0].pair_key},
+            clock,
+            transfer_limits(),
+        )
     )
     assert after_reject == []
 
@@ -456,7 +474,9 @@ def test_redistribution_allows_same_day_emergency_when_zero_stock(sim_date: date
         ("FAC-B", "MED-X"): _fc("FAC-B", "MED-X", 80, 0.5, sim_date),
     }
     props = propose_transfers(
-        [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        TransferRequest(
+            [fac_a, fac_b], [med], batches, forecasts, [], set(), clock, transfer_limits()
+        )
     )
     assert len(props) == 1
     assert props[0].is_emergency is True
@@ -482,13 +502,15 @@ def test_redistribution_allows_same_day_emergency_when_zero_stock(sim_date: date
         )
     ]
     blocked = propose_transfers(
-        [fac_a, fac_far_day],
-        [med],
-        batches_c,
-        forecasts_half,
-        [],
-        set(),
-        clock,
-        transfer_limits(),
+        TransferRequest(
+            [fac_a, fac_far_day],
+            [med],
+            batches_c,
+            forecasts_half,
+            [],
+            set(),
+            clock,
+            transfer_limits(),
+        )
     )
     assert blocked == []

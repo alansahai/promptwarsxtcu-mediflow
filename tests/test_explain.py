@@ -22,7 +22,7 @@ from mediflow.domain.models import (
     TransferStatus,
     Urgency,
 )
-from mediflow.services.explain import build_insight
+from mediflow.services.explain import InsightRequest, build_insight
 
 
 class _FakeHttpResponse(io.BytesIO):
@@ -92,17 +92,19 @@ def test_explainer_deterministic_includes_block_reason_and_projection(
         update={"facility_id": "FAC-B", "usable_stock": 200, "risk": RiskLevel.LOW}
     )
     insight = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=fc,
-        all_forecasts={("FAC-A", "MED-X"): fc, ("FAC-B", "MED-X"): fc_far},
-        facilities=[fac_a, far],
-        batches=batches,
-        proposals=[],
-        procurement=None,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key=None),
+        InsightRequest(
+            facility=fac_a,
+            medicine=med_x,
+            forecast=fc,
+            all_forecasts={("FAC-A", "MED-X"): fc, ("FAC-B", "MED-X"): fc_far},
+            facilities=[fac_a, far],
+            batches=batches,
+            proposals=[],
+            procurement=None,
+            as_of=sim_date,
+            limits=transfer_limits(),
+            settings=settings_factory(gemini_api_key=None),
+        )
     )
     assert insight.explanation_source == "deterministic"
     assert insight.recommended_action == RecommendedAction.PROCURE
@@ -158,53 +160,58 @@ def test_explainer_covers_transfer_only_and_both_and_monitor_paths(
     )
 
     transfer_only = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=fc.model_copy(update={"spike_detected": True}),
-        all_forecasts={
-            ("FAC-A", "MED-X"): fc,
-            ("FAC-B", "MED-X"): fc.model_copy(update={"facility_id": "FAC-B"}),
-        },
-        facilities=[fac_a, fac_b],
-        batches=batches,
-        proposals=[prop],
-        procurement=None,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key=None),
+        InsightRequest(
+            fac_a,
+            med_x,
+            fc.model_copy(update={"spike_detected": True}),
+            {
+                ("FAC-A", "MED-X"): fc,
+                ("FAC-B", "MED-X"): fc.model_copy(update={"facility_id": "FAC-B"}),
+            },
+            [fac_a, fac_b],
+            batches,
+            [prop],
+            None,
+            sim_date,
+            transfer_limits(),
+            settings_factory(gemini_api_key=None),
+        )
     )
     assert transfer_only.recommended_action == RecommendedAction.TRANSFER
     assert "Demand spike detected" in " ".join(transfer_only.drivers)
 
-    emergency_prop = prop.model_copy(update={"is_emergency": True})
     emergency_insight = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=fc.model_copy(update={"usable_stock": 0, "days_to_stockout": 0.0}),
-        all_forecasts={("FAC-A", "MED-X"): fc},
-        facilities=[fac_a, fac_b],
-        batches=[],
-        proposals=[emergency_prop],
-        procurement=None,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key=None),
+        InsightRequest(
+            fac_a,
+            med_x,
+            fc.model_copy(update={"usable_stock": 0, "days_to_stockout": 0.0}),
+            {("FAC-A", "MED-X"): fc},
+            [fac_a, fac_b],
+            [],
+            [prop.model_copy(update={"is_emergency": True})],
+            None,
+            sim_date,
+            transfer_limits(),
+            settings_factory(gemini_api_key=None),
+        )
     )
     assert "emergency same-day" in emergency_insight.explanation.lower()
     assert any("Emergency same-day" in d for d in emergency_insight.drivers)
 
     both = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=fc,
-        all_forecasts={("FAC-A", "MED-X"): fc},
-        facilities=[fac_a, fac_b],
-        batches=batches,
-        proposals=[prop],
-        procurement=proc,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key=None),
+        InsightRequest(
+            fac_a,
+            med_x,
+            fc,
+            {("FAC-A", "MED-X"): fc},
+            [fac_a, fac_b],
+            batches,
+            [prop],
+            proc,
+            sim_date,
+            transfer_limits(),
+            settings_factory(gemini_api_key=None),
+        )
     )
     assert both.recommended_action == RecommendedAction.BOTH
     assert "BOTH" in both.explanation
@@ -218,17 +225,19 @@ def test_explainer_covers_transfer_only_and_both_and_monitor_paths(
         }
     )
     monitor = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=zero_fc,
-        all_forecasts={("FAC-A", "MED-X"): zero_fc},
-        facilities=[fac_a],
-        batches=batches,
-        proposals=[],
-        procurement=None,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key=None),
+        InsightRequest(
+            fac_a,
+            med_x,
+            zero_fc,
+            {("FAC-A", "MED-X"): zero_fc},
+            [fac_a],
+            batches,
+            [],
+            None,
+            sim_date,
+            transfer_limits(),
+            settings_factory(gemini_api_key=None),
+        )
     )
     assert monitor.recommended_action == RecommendedAction.MONITOR
     assert "negligible demand" in monitor.explanation
@@ -253,17 +262,19 @@ def test_explainer_uses_gemini_when_configured_and_succeeds(
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
     insight = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=fc,
-        all_forecasts={("FAC-A", "MED-X"): fc},
-        facilities=[fac_a],
-        batches=batches,
-        proposals=[],
-        procurement=None,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key="test-key-not-real"),
+        InsightRequest(
+            fac_a,
+            med_x,
+            fc,
+            {("FAC-A", "MED-X"): fc},
+            [fac_a],
+            batches,
+            [],
+            None,
+            sim_date,
+            transfer_limits(),
+            settings_factory(gemini_api_key="test-key-not-real"),
+        )
     )
     assert insight.explanation_source == "gemini"
     assert "Natural explanation from Gemini" in insight.explanation
@@ -280,44 +291,30 @@ def test_explainer_falls_back_silently_on_gemini_error_or_oversized_text(
         raise urllib.error.URLError("offline")
 
     monkeypatch.setattr("urllib.request.urlopen", broken_urlopen)
-    insight = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=fc,
-        all_forecasts={("FAC-A", "MED-X"): fc},
-        facilities=[fac_a],
-        batches=batches,
-        proposals=[],
-        procurement=None,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key="test-key-not-real"),
+    req = InsightRequest(
+        fac_a,
+        med_x,
+        fc,
+        {("FAC-A", "MED-X"): fc},
+        [fac_a],
+        batches,
+        [],
+        None,
+        sim_date,
+        transfer_limits(),
+        settings_factory(gemini_api_key="test-key-not-real"),
     )
+    insight = build_insight(req)
     assert insight.explanation_source == "deterministic"
     assert "FAC-A" in insight.explanation
 
     oversized = json.dumps({"candidates": [{"content": {"parts": [{"text": "x" * 2500}]}}]}).encode(
         "utf-8"
     )
-
-    def big_urlopen(_req, timeout=0):
-        _ = timeout
-        return _FakeHttpResponse(oversized)
-
-    monkeypatch.setattr("urllib.request.urlopen", big_urlopen)
-    insight_2 = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=fc,
-        all_forecasts={("FAC-A", "MED-X"): fc},
-        facilities=[fac_a],
-        batches=batches,
-        proposals=[],
-        procurement=None,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key="test-key-not-real"),
+    monkeypatch.setattr(
+        "urllib.request.urlopen", lambda _r, timeout=0: _FakeHttpResponse(oversized)
     )
+    insight_2 = build_insight(req)
     assert insight_2.explanation_source == "deterministic"
 
 
@@ -335,24 +332,21 @@ def test_explainer_falls_back_on_malformed_or_empty_gemini_json(
 ) -> None:
     """Malformed JSON or empty Gemini candidate blocks silently fall back."""
     fac_a, _, med_x, fc, batches = _sample_inputs(sim_date)
-
-    def fake_urlopen(_req, timeout=0):
-        _ = timeout
-        return _FakeHttpResponse(raw_body)
-
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("urllib.request.urlopen", lambda _r, timeout=0: _FakeHttpResponse(raw_body))
     insight = build_insight(
-        facility=fac_a,
-        medicine=med_x,
-        forecast=fc,
-        all_forecasts={("FAC-A", "MED-X"): fc},
-        facilities=[fac_a],
-        batches=batches,
-        proposals=[],
-        procurement=None,
-        as_of=sim_date,
-        limits=transfer_limits(),
-        settings=settings_factory(gemini_api_key="test-key-not-real"),
+        InsightRequest(
+            fac_a,
+            med_x,
+            fc,
+            {("FAC-A", "MED-X"): fc},
+            [fac_a],
+            batches,
+            [],
+            None,
+            sim_date,
+            transfer_limits(),
+            settings_factory(gemini_api_key="test-key-not-real"),
+        )
     )
     assert insight.explanation_source == "deterministic"
     assert "FAC-A" in insight.explanation

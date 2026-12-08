@@ -1,4 +1,4 @@
-.PHONY: install run test lint format typecheck quality check
+.PHONY: install run test lint lint-js format typecheck quality check
 
 install:
 	python -m pip install -e ".[dev]"
@@ -13,6 +13,9 @@ lint:
 	python -m ruff check .
 	python -m ruff format --check .
 
+lint-js:
+	npx --yes eslint src/mediflow/web/*.js
+
 format:
 	python -m ruff format .
 	python -m ruff check --fix .
@@ -23,4 +26,4 @@ typecheck:
 quality:
 	python scripts/check_function_length.py
 
-check: lint typecheck quality test
+check: lint lint-js typecheck quality test

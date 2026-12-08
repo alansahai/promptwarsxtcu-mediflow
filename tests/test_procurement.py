@@ -16,7 +16,7 @@ from mediflow.domain.models import (
     TransferStatus,
     Urgency,
 )
-from mediflow.services.procurement import plan_procurement
+from mediflow.services.procurement import ProcurementRequest, plan_procurement
 
 
 def _fac(fac_id: str) -> Facility:
@@ -95,7 +95,9 @@ def test_procurement_reorder_point_and_no_double_counting(sim_date: date) -> Non
     ]
     # Net position = 5 + 25 + 30 = 60 > reorder_point (~22.6) -> no duplicate order!
     recs = plan_procurement(
-        [fac], [med], forecasts, [proposal], inbound, sim_date, procurement_params()
+        ProcurementRequest(
+            [fac], [med], forecasts, [proposal], inbound, sim_date, procurement_params()
+        )
     )
     assert recs == []
 
@@ -105,7 +107,9 @@ def test_procurement_recommends_immediate_order_when_no_donor_exists(sim_date: d
     fac = _fac("FAC-A")
     med = _med("MED-X", lead=10)
     forecasts = {("FAC-A", "MED-X"): _fc("FAC-A", "MED-X", stock=4, demand=2.0, std=0.5)}
-    recs = plan_procurement([fac], [med], forecasts, [], [], sim_date, procurement_params())
+    recs = plan_procurement(
+        ProcurementRequest([fac], [med], forecasts, [], [], sim_date, procurement_params())
+    )
     assert len(recs) == 1
     assert recs[0].urgency == Urgency.IMMEDIATE
     assert recs[0].order_by == sim_date
@@ -118,7 +122,9 @@ def test_procurement_skips_zero_demand_items(sim_date: date) -> None:
     fac = _fac("FAC-A")
     med = _med("MED-X", lead=10)
     forecasts = {("FAC-A", "MED-X"): _fc("FAC-A", "MED-X", stock=0, demand=0.0, std=0.0)}
-    recs = plan_procurement([fac], [med], forecasts, [], [], sim_date, procurement_params())
+    recs = plan_procurement(
+        ProcurementRequest([fac], [med], forecasts, [], [], sim_date, procurement_params())
+    )
     assert recs == []
 
 
@@ -135,13 +141,15 @@ def test_procurement_assigns_soon_and_planned_urgencies(sim_date: date) -> None:
         ("FAC-B", "MED-Y"): _fc("FAC-B", "MED-Y", stock=26, demand=1.0, std=12.0),
     }
     recs = plan_procurement(
-        [fac_soon, fac_plan],
-        [med, med_long],
-        forecasts,
-        [],
-        [],
-        sim_date,
-        procurement_params(),
+        ProcurementRequest(
+            [fac_soon, fac_plan],
+            [med, med_long],
+            forecasts,
+            [],
+            [],
+            sim_date,
+            procurement_params(),
+        )
     )
     by_key = {(r.facility_id, r.medicine_id): r for r in recs}
     assert by_key[("FAC-A", "MED-X")].urgency == Urgency.SOON

@@ -1,3 +1,6 @@
+/**
+ * Shared risk display metadata keyed by backend risk level.
+ */
 export const RISK_META = {
   CRITICAL: { icon: "!", label: "CRITICAL" },
   HIGH: { icon: "^", label: "HIGH" },
@@ -5,6 +8,9 @@ export const RISK_META = {
   LOW: { icon: "=", label: "LOW" },
 };
 
+/**
+ * Client-side view state populated from `/api/v1` endpoints.
+ */
 export const state = {
   facilities: [],
   medicines: [],
@@ -19,10 +25,22 @@ export const state = {
   procurementLimit: 15,
 };
 
+/**
+ * Look up a DOM element by its ID.
+ * @param {string} id - Element identifier.
+ * @returns {HTMLElement | null} Matching element or null.
+ */
 export function byId(id) {
   return document.getElementById(id);
 }
 
+/**
+ * Create a DOM element with an optional CSS class and plain text content.
+ * @param {string} tag - HTML tag name.
+ * @param {string} [className] - Space-separated CSS classes.
+ * @param {string | number | null} [text] - Text content escaped via textContent.
+ * @returns {HTMLElement} Newly created element.
+ */
 export function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) {
@@ -34,6 +52,10 @@ export function el(tag, className, text) {
   return node;
 }
 
+/**
+ * Announce a status update to screen readers via the ARIA live region.
+ * @param {string} message - Plain text announcement.
+ */
 export function announce(message) {
   const live = byId("live-announcer");
   if (live) {
@@ -44,6 +66,12 @@ export function announce(message) {
   }
 }
 
+/**
+ * Fetch JSON from an API endpoint and throw a readable error on non-2xx responses.
+ * @param {string} url - Endpoint path or URL.
+ * @param {RequestInit} [options] - Optional fetch request options.
+ * @returns {Promise<any>} Parsed JSON response body.
+ */
 export async function fetchJson(url, options = {}) {
   const response = await fetch(url, options);
   const body = await response.json();
@@ -54,16 +82,31 @@ export async function fetchJson(url, options = {}) {
   return body;
 }
 
+/**
+ * Format a human-readable facility label from cached state.
+ * @param {string} id - Facility identifier.
+ * @returns {string} Display label with facility name when available.
+ */
 export function facilityLabel(id) {
   const found = state.facilities.find((f) => f.id === id);
   return found ? `${id} (${found.name})` : id;
 }
 
+/**
+ * Format a medicine display name from cached state.
+ * @param {string} id - Medicine identifier.
+ * @returns {string} Medicine name or ID fallback.
+ */
 export function medicineLabel(id) {
   const found = state.medicines.find((m) => m.id === id);
   return found ? found.name : id;
 }
 
+/**
+ * Build a styled badge element containing an icon and risk text.
+ * @param {string} risk - Risk level code.
+ * @returns {HTMLElement} Styled badge element.
+ */
 export function makeRiskBadge(risk) {
   const meta = RISK_META[risk] || { icon: "?", label: risk };
   return el("span", `risk-badge risk-${risk}`, `${meta.icon} ${meta.label}`);

@@ -2,10 +2,23 @@
 
 import math
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from mediflow.config import ForecastParams
 from mediflow.domain.models import RiskLevel
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesProjectionInput:
+    """Intermediate series statistics passed to forward daily projection."""
+
+    days: list[date]
+    series: list[float]
+    slope: float
+    spike_detected: bool
+    recent_mean: float
+    as_of: date
 
 
 def weighted_moving_average(values: list[float], window: int) -> float:
@@ -74,39 +87,27 @@ def detect_spike(values: list[float], params: ForecastParams) -> tuple[bool, flo
     return recent_mean >= params.spike_absolute, recent_mean
 
 
-def project_daily_demand(
-    days: list[date],
-    series: list[float],
-    slope: float,
-    spike_detected: bool,
-    recent_mean: float,
-    as_of: date,
-    params: ForecastParams,
-) -> list[float]:
+def project_daily_demand(data: SeriesProjectionInput, params: ForecastParams) -> list[float]:
     """Build daily forward demand combining WMA, trend, weekday, and spike decay."""
-    wma = weighted_moving_average(series, params.wma_window)
-    dow = weekday_factors(days, series, params)
-    cap = max(recent_mean, wma, 1.0) * params.cap_multiplier
+    wma = weighted_moving_average(data.series, params.wma_window)
+    dow = weekday_factors(data.days, data.series, params)
+    cap = max(data.recent_mean, wma, 1.0) * params.cap_multiplier
     forecast: list[float] = []
     for offset in range(params.horizon_days):
-        wd = (as_of + timedelta(days=offset)).weekday()
-        base = max(0.0, (wma + slope * (offset + 1)) * dow[wd])
-        val = _apply_spike_step(base, offset, spike_detected, recent_mean, params)
+        wd = (data.as_of + timedelta(days=offset)).weekday()
+        base = max(0.0, (wma + data.slope * (offset + 1)) * dow[wd])
+        val = _apply_spike_step(base, offset, data, params)
         forecast.append(min(cap, max(0.0, val)))
     return forecast
 
 
 def _apply_spike_step(
-    base: float,
-    offset: int,
-    spike_detected: bool,
-    recent_mean: float,
-    params: ForecastParams,
+    base: float, offset: int, data: SeriesProjectionInput, params: ForecastParams
 ) -> float:
     """Blend decaying spike demand into a single forecast day."""
-    if not spike_detected:
+    if not data.spike_detected:
         return base
-    spike_level = recent_mean * (params.spike_decay**offset)
+    spike_level = data.recent_mean * (params.spike_decay**offset)
     if offset < params.spike_horizon_days:
         return max(base, spike_level)
     return max(base, (base + spike_level) / 2.0)
@@ -127,10 +128,10 @@ def estimate_stockout(
     usable_stock: int,
     daily_forecast: list[float],
     avg_demand: float,
-    as_of: date,
-    params: ForecastParams,
+    ctx: tuple[date, ForecastParams],
 ) -> tuple[float | None, date | None]:
     """Project fractional days until usable stock reaches zero."""
+    as_of, params = ctx
     if avg_demand <= params.demand_epsilon:
         return None, None
     if usable_stock <= 0:

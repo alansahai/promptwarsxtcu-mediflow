@@ -117,10 +117,12 @@ from mediflow.config.constants import (
 )
 from mediflow.config.params import (
     AppSettings,
+    EngineParams,
     ExpiryParams,
     ForecastParams,
     ProcurementParams,
     TransferLimits,
+    configure_logging,
     expiry_params,
     forecast_params,
     load_settings,
@@ -155,6 +157,7 @@ __all__ = [
     "EXPIRY_SIM_CAP_DAYS",
     "EXPIRY_TRANSFER_BUFFER_DAYS",
     "EXPIRY_WATCH_DAYS",
+    "EngineParams",
     "ExpiryParams",
     "FACILITY_ID_PATTERN",
     "FEFO_WINDOW_DAYS",
@@ -245,6 +248,7 @@ __all__ = [
     "VEHICLE_CAPACITY_UNITS",
     "VEHICLE_SPEED_KMH",
     "WMA_WINDOW",
+    "configure_logging",
     "expiry_params",
     "forecast_params",
     "load_settings",

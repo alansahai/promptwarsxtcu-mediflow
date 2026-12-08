@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from mediflow.api.deps import SlidingWindowRateLimiter
 from mediflow.config import (
+    configure_logging,
     expiry_params,
     forecast_params,
     load_settings,
@@ -16,9 +18,9 @@ from mediflow.config.params import _float_env, _load_dotenv
 from mediflow.data.repository import InMemoryRepository
 from mediflow.data.seed import build_seed
 from mediflow.domain.clock import FixedClock
-from mediflow.domain.exceptions import ConflictError
+from mediflow.domain.exceptions import ConflictError, RateLimitError
 from mediflow.domain.models import InboundOrder, InboundSource, StockBatch
-from mediflow.logging_config import configure_logging
+from mediflow.services.engine import NetworkSnapshot, SnapshotCache
 
 
 def test_load_dotenv_and_float_env_edge_cases(tmp_path: Path, monkeypatch) -> None:
@@ -111,3 +113,31 @@ def test_repository_add_batch_inbound_conflicts_and_sequence(sim_date) -> None:
 def test_configure_logging_unknown_level_falls_back() -> None:
     """Unknown log level names safely fall back to INFO without crashing."""
     configure_logging("NOT_A_LEVEL")
+
+
+def test_snapshot_cache_and_rate_limiter_classes(seeded_engine) -> None:
+    """SnapshotCache caches by version and SlidingWindowRateLimiter expires old hits."""
+    cache = SnapshotCache()
+    calls = 0
+    snap = seeded_engine.snapshot()
+
+    def build_once(ver: int) -> NetworkSnapshot:
+        nonlocal calls
+        calls += 1
+        return snap
+
+    assert cache.get_or_build(1, build_once) is snap
+    assert cache.get_or_build(1, build_once) is snap
+    assert calls == 1
+    cache.invalidate()
+    assert cache.get_or_build(1, build_once) is snap
+    assert calls == 2
+
+    now = 100.0
+    limiter = SlidingWindowRateLimiter(max_calls=2, window_seconds=10, time_fn=lambda: now)
+    limiter.check("127.0.0.1")
+    limiter.check("127.0.0.1")
+    with pytest.raises(RateLimitError):
+        limiter.check("127.0.0.1")
+    now = 111.0
+    limiter.check("127.0.0.1")

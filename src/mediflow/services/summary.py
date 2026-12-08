@@ -1,6 +1,7 @@
 """Dashboard KPI aggregation helper shared by SupplyEngine."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date
 
 from mediflow.domain.models import (
@@ -16,30 +17,38 @@ from mediflow.domain.models import (
 )
 
 
-def build_dashboard_summary(
-    version: int,
-    as_of: date,
-    facilities: list[Facility],
-    medicines: list[Medicine],
-    expiry: list[ExpiryAssessment],
-    forecasts: dict[tuple[str, str], ItemForecast],
-    proposals: list[TransferProposal],
-    procurement: list[ProcurementRecommendation],
-    approved_wastage: dict[str, int],
-) -> DashboardSummary:
+@dataclass(frozen=True, slots=True)
+class SummaryRequest:
+    """Bundled snapshot outputs used to aggregate region-wide KPIs."""
+
+    version: int
+    as_of: date
+    facilities: list[Facility]
+    medicines: list[Medicine]
+    expiry: list[ExpiryAssessment]
+    forecasts: dict[tuple[str, str], ItemForecast]
+    proposals: list[TransferProposal]
+    procurement: list[ProcurementRecommendation]
+    approved_wastage: dict[str, int]
+
+
+def build_dashboard_summary(req: SummaryRequest) -> DashboardSummary:
     """Aggregate network KPIs without double-counting batches or overstated cover."""
-    med_values = {med.id: med.unit_value for med in medicines}
-    batch_at_risk = {item.batch_id: item.at_risk_quantity for item in expiry}
-    crit = sum(1 for fc in forecasts.values() if fc.risk == RiskLevel.CRITICAL)
-    high = sum(1 for fc in forecasts.values() if fc.risk == RiskLevel.HIGH)
+    med_values = {med.id: med.unit_value for med in req.medicines}
+    batch_at_risk = {item.batch_id: item.at_risk_quantity for item in req.expiry}
+    crit = sum(1 for fc in req.forecasts.values() if fc.risk == RiskLevel.CRITICAL)
+    high = sum(1 for fc in req.forecasts.values() if fc.risk == RiskLevel.HIGH)
     inbound_by_pair, open_cnt, units, value = _accumulate_proposal_kpis(
-        proposals, forecasts, med_values, batch_at_risk, approved_wastage, as_of
+        req, med_values, batch_at_risk
     )
     addressable = _count_addressable_stockouts(
-        forecasts, inbound_by_pair, {med.id: med.lead_time_days for med in medicines}, procurement
+        req.forecasts,
+        inbound_by_pair,
+        {med.id: med.lead_time_days for med in req.medicines},
+        req.procurement,
     )
     return _assemble_summary(
-        (version, as_of, len(facilities), len(medicines)),
+        (req.version, req.as_of, len(req.facilities), len(req.medicines)),
         (crit, high, addressable, open_cnt, units, value),
     )
 
@@ -67,27 +76,24 @@ def _assemble_summary(
 
 
 def _accumulate_proposal_kpis(
-    proposals: list[TransferProposal],
-    forecasts: dict[tuple[str, str], ItemForecast],
+    req: SummaryRequest,
     med_values: dict[str, float],
     batch_at_risk: dict[str, int],
-    approved_wastage: dict[str, int],
-    as_of: date,
 ) -> tuple[dict[tuple[str, str], int], int, int, float]:
     """Sum in-time proposed inbound units per pair, open proposal count, and avoided wastage."""
     inbound_by_pair: dict[tuple[str, str], int] = defaultdict(int)
     open_count = 0
     waste_units = 0
     waste_value = 0.0
-    for prop in proposals:
-        avoided, is_open = _proposal_wastage_contribution(prop, batch_at_risk, approved_wastage)
+    for prop in req.proposals:
+        avoided, is_open = _proposal_wastage_contribution(prop, batch_at_risk, req.approved_wastage)
         if avoided is None:
             continue
         open_count += int(is_open)
         waste_units += avoided
         waste_value += avoided * med_values.get(prop.medicine_id, 0.0)
         key = (prop.receiver_facility_id, prop.medicine_id)
-        if _arrives_before_stockout(prop, forecasts.get(key), as_of):
+        if _arrives_before_stockout(prop, req.forecasts.get(key), req.as_of):
             inbound_by_pair[key] += prop.quantity
     return inbound_by_pair, open_count, waste_units, waste_value
 
@@ -127,14 +133,24 @@ def _count_addressable_stockouts(
     procured = {(rec.facility_id, rec.medicine_id) for rec in procurement}
     addressable = 0
     for (fac_id, med_id), fc in forecasts.items():
-        if fc.risk not in {RiskLevel.CRITICAL, RiskLevel.HIGH}:
-            continue
-        if (fac_id, med_id) in procured:
+        if _is_pair_addressable(fac_id, med_id, fc, (inbound_by_pair, med_leads, procured)):
             addressable += 1
-            continue
-        inbound_qty = inbound_by_pair.get((fac_id, med_id), 0)
-        if inbound_qty > 0 and fc.average_daily_demand > 0:
-            days_cover = (fc.usable_stock + inbound_qty) / fc.average_daily_demand
-            if days_cover >= med_leads.get(med_id, 0):
-                addressable += 1
     return addressable
+
+
+def _is_pair_addressable(
+    fac_id: str,
+    med_id: str,
+    fc: ItemForecast,
+    lookup: tuple[dict[tuple[str, str], int], dict[str, int], set[tuple[str, str]]],
+) -> bool:
+    """Return True when an at-risk pair has procurement or transfer cover >= lead time."""
+    inbound_by_pair, med_leads, procured = lookup
+    if fc.risk not in {RiskLevel.CRITICAL, RiskLevel.HIGH}:
+        return False
+    if (fac_id, med_id) in procured:
+        return True
+    inbound_qty = inbound_by_pair.get((fac_id, med_id), 0)
+    if inbound_qty <= 0 or fc.average_daily_demand <= 0:
+        return False
+    return (fc.usable_stock + inbound_qty) / fc.average_daily_demand >= med_leads.get(med_id, 0)

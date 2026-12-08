@@ -1,7 +1,8 @@
 """Frozen parameter dataclasses and environment loaders."""
 
+import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -164,6 +165,30 @@ class AppSettings:
     gemini_temperature: float = GEMINI_TEMPERATURE
     gemini_max_output_tokens: int = GEMINI_MAX_OUTPUT_TOKENS
     explain_trend_threshold: float = EXPLAIN_TREND_THRESHOLD
+
+
+@dataclass(frozen=True, slots=True)
+class EngineParams:
+    """Bundled domain tuning parameters injected into SupplyEngine."""
+
+    forecast: ForecastParams = field(default_factory=ForecastParams)
+    expiry: ExpiryParams = field(default_factory=ExpiryParams)
+    transfer: TransferLimits = field(default_factory=TransferLimits)
+    procurement: ProcurementParams = field(default_factory=ProcurementParams)
+
+
+def configure_logging(level: str) -> None:
+    """Configure the root logger once without using print."""
+    resolved = getattr(logging, level.upper(), None)
+    if not isinstance(resolved, int):
+        resolved = logging.INFO
+    root = logging.getLogger()
+    if not root.handlers:
+        logging.basicConfig(
+            level=resolved,
+            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+        )
+    root.setLevel(resolved)
 
 
 def forecast_params() -> ForecastParams:

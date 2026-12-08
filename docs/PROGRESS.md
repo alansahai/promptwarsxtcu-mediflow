@@ -10,9 +10,10 @@ Live checklist for the build. Another session can resume from the first item tha
 - [x] 4. Services — forecast, expiry, redistribution, procurement, explainer, summary, engine
 - [x] 5. API — versioned routes, generic pagination, validation, security headers, rate limit, body limit, gzip
 - [x] 6. Web UI — modular ES/CSS dashboard, heatmap, tables with Show more, approvals, spike control, drawer & SVG chart
-- [x] 7. Tests — 54 unit, edge-case, demo-scenario, API contract, validation, and rate-limit tests (98% coverage)
-- [x] 8. Docs and CI — README (with KPI definitions, assumptions, limitations), architecture, GitHub Actions + `scripts/check_function_length.py`
-- [x] 9. Verification — ruff, mypy (`src`), function-length check (0 >30-line functions), pytest --cov, live endpoint sweep
+- [x] 7. Tests — 55 unit, edge-case, demo-scenario, API contract, validation, and rate-limit tests (98% coverage)
+- [x] 8. Docs and CI — README (with KPI definitions, Project Structure, quality checks, assumptions, limitations), architecture, GitHub Actions + `scripts/check_function_length.py`
+- [x] 9. Verification — ruff, eslint (`<= 30` lines/fn), mypy (`src`), function-length & Radon (`CC <= 10`), pytest --cov, live endpoint sweep
+- [x] 10. Refactor Pass — Parameter dataclasses (`<= 4` params), `MappingProxyType`, `SnapshotCache`, JS JSDoc + `<= 30`-line JS helpers
 
 ## Decisions already locked
 

@@ -21,7 +21,7 @@ from mediflow.domain.models import (
     Urgency,
 )
 from mediflow.services.engine import SupplyEngine
-from mediflow.services.summary import build_dashboard_summary
+from mediflow.services.summary import SummaryRequest, build_dashboard_summary
 
 
 def test_seed_matches_exact_demo_balances_and_reproducibility(sim_date) -> None:
@@ -234,15 +234,17 @@ def test_stockouts_addressable_excludes_proposal_with_insufficient_lead_time_cov
         created_at=clock.now(),
     )
     summary_insufficient = build_dashboard_summary(
-        version=1,
-        as_of=sim_date,
-        facilities=[fac_a, fac_b],
-        medicines=[med],
-        expiry=[],
-        forecasts={("FAC-A", "MED-X"): fc_short},
-        proposals=[small_prop],
-        procurement=[],
-        approved_wastage={},
+        SummaryRequest(
+            version=1,
+            as_of=sim_date,
+            facilities=[fac_a, fac_b],
+            medicines=[med],
+            expiry=[],
+            forecasts={("FAC-A", "MED-X"): fc_short},
+            proposals=[small_prop],
+            procurement=[],
+            approved_wastage={},
+        )
     )
     assert summary_insufficient.items_at_risk == 1
     assert summary_insufficient.stockouts_addressable == 0
@@ -250,15 +252,17 @@ def test_stockouts_addressable_excludes_proposal_with_insufficient_lead_time_cov
     # Increasing proposal to 18 units ((2+18)/2.0 = 10 >= 10) or adding procurement covers it.
     full_prop = small_prop.model_copy(update={"quantity": 18})
     summary_full_tx = build_dashboard_summary(
-        version=1,
-        as_of=sim_date,
-        facilities=[fac_a, fac_b],
-        medicines=[med],
-        expiry=[],
-        forecasts={("FAC-A", "MED-X"): fc_short},
-        proposals=[full_prop],
-        procurement=[],
-        approved_wastage={},
+        SummaryRequest(
+            version=1,
+            as_of=sim_date,
+            facilities=[fac_a, fac_b],
+            medicines=[med],
+            expiry=[],
+            forecasts={("FAC-A", "MED-X"): fc_short},
+            proposals=[full_prop],
+            procurement=[],
+            approved_wastage={},
+        )
     )
     assert summary_full_tx.stockouts_addressable == 1
 
@@ -282,14 +286,16 @@ def test_stockouts_addressable_excludes_proposal_with_insufficient_lead_time_cov
         reason="Order needed",
     )
     summary_with_proc = build_dashboard_summary(
-        version=1,
-        as_of=sim_date,
-        facilities=[fac_a, fac_b],
-        medicines=[med],
-        expiry=[],
-        forecasts={("FAC-A", "MED-X"): fc_short},
-        proposals=[small_prop],
-        procurement=[proc],
-        approved_wastage={},
+        SummaryRequest(
+            version=1,
+            as_of=sim_date,
+            facilities=[fac_a, fac_b],
+            medicines=[med],
+            expiry=[],
+            forecasts={("FAC-A", "MED-X"): fc_short},
+            proposals=[small_prop],
+            procurement=[proc],
+            approved_wastage={},
+        )
     )
     assert summary_with_proc.stockouts_addressable == 1

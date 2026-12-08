@@ -16,15 +16,29 @@ from mediflow.domain.models import (
     StockBatch,
     TransferProposal,
 )
-from mediflow.services.common import active_inbound_by_pair
-from mediflow.services.geo import estimate_transit_hours, haversine_km
 from mediflow.services.redistribution_scoring import (
     ProposalDraft,
+    ScoreInput,
     lane_key,
     make_proposal,
     score_candidate,
     usable_transfer_quantity,
 )
+from mediflow.services.utils import active_inbound_by_pair, estimate_transit_hours, haversine_km
+
+
+@dataclass(frozen=True, slots=True)
+class TransferRequest:
+    """Inputs required to generate optimal inter-facility transfer proposals."""
+
+    facilities: list[Facility]
+    medicines: list[Medicine]
+    batches: list[StockBatch]
+    forecasts: dict[tuple[str, str], ItemForecast]
+    inbound: list[InboundOrder]
+    rejected_pairs: set[str]
+    clock: Clock
+    limits: TransferLimits
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,41 +74,33 @@ class _MatchCtx:
     limits: TransferLimits
 
 
-def propose_transfers(
-    facilities: list[Facility],
-    medicines: list[Medicine],
-    batches: list[StockBatch],
-    forecasts: dict[tuple[str, str], ItemForecast],
-    inbound: list[InboundOrder],
-    rejected_pairs: set[str],
-    clock: Clock,
-    limits: TransferLimits,
-) -> list[TransferProposal]:
+def propose_transfers(req: TransferRequest) -> list[TransferProposal]:
     """Match surplus donor batches to shortage facilities under safety and transit rules."""
-    fac_map = {fac.id: fac for fac in facilities}
-    med_map = {med.id: med for med in medicines}
-    pools = _build_donor_pools(facilities, medicines, batches, forecasts, clock.today(), limits)
-    ctx = _MatchCtx(pools, fac_map, rejected_pairs, clock, limits)
-    heap = _build_receiver_heap(forecasts, active_inbound_by_pair(inbound, clock.today()), limits)
+    fac_map = {fac.id: fac for fac in req.facilities}
+    med_map = {med.id: med for med in req.medicines}
+    pools = _build_donor_pools(req)
+    ctx = _MatchCtx(pools, fac_map, req.rejected_pairs, req.clock, req.limits)
+    inbound_qty = active_inbound_by_pair(req.inbound, req.clock.today())
+    heap = _build_receiver_heap(req.forecasts, inbound_qty, req.limits)
     proposals: list[TransferProposal] = []
     while heap:
         _, _, fac_id, med_id, needed = heapq.heappop(heap)
         proposals.extend(
             _match_receiver(
-                fac_map[fac_id], med_map[med_id], forecasts[(fac_id, med_id)], needed, ctx
+                (fac_map[fac_id], med_map[med_id]), req.forecasts[(fac_id, med_id)], needed, ctx
             )
         )
     return sorted(proposals, key=lambda item: (-item.score, item.id))
 
 
 def _match_receiver(
-    receiver_fac: Facility,
-    medicine: Medicine,
+    pair: tuple[Facility, Medicine],
     receiver_fc: ItemForecast,
     needed_qty: int,
     ctx: _MatchCtx,
 ) -> list[TransferProposal]:
     """Allocate up to `max_trips` donor batches for one urgent receiver."""
+    receiver_fac, medicine = pair
     created: list[TransferProposal] = []
     remaining_need = needed_qty
     for trip_idx in range(1, ctx.limits.max_trips + 1):
@@ -109,20 +115,20 @@ def _match_receiver(
         ctx.pools.donor_exportable[(cand.batch.facility_id, medicine.id)] -= cand.qty
         remaining_need -= cand.qty
         created.append(
-            _to_proposal(medicine, receiver_fac.id, receiver_fc, cand, trip_idx, ctx.clock)
+            _to_proposal((medicine, receiver_fac.id), receiver_fc, (cand, trip_idx), ctx.clock)
         )
     return created
 
 
 def _to_proposal(
-    medicine: Medicine,
-    receiver_id: str,
+    pair: tuple[Medicine, str],
     receiver_fc: ItemForecast,
-    cand: _MatchCandidate,
-    trip_idx: int,
+    match_info: tuple[_MatchCandidate, int],
     clock: Clock,
 ) -> TransferProposal:
     """Convert a matched candidate into a TransferProposal."""
+    medicine, receiver_id = pair
+    cand, trip_idx = match_info
     draft = ProposalDraft(
         medicine,
         cand.batch,
@@ -139,24 +145,18 @@ def _to_proposal(
     return make_proposal(draft, clock)
 
 
-def _build_donor_pools(
-    facilities: list[Facility],
-    medicines: list[Medicine],
-    batches: list[StockBatch],
-    forecasts: dict[tuple[str, str], ItemForecast],
-    as_of: date,
-    limits: TransferLimits,
-) -> _DonorPools:
+def _build_donor_pools(req: TransferRequest) -> _DonorPools:
     """Calculate each donor's exportable stock above safety stock + lead-time demand."""
+    as_of = req.clock.today()
     batch_rem: dict[str, int] = {}
     batches_by_med: dict[str, list[StockBatch]] = defaultdict(list)
-    for batch in batches:
+    for batch in req.batches:
         if batch.quantity > 0 and batch.expiry_date >= as_of:
             batch_rem[batch.id] = batch.quantity
             batches_by_med[batch.medicine_id].append(batch)
     for med_id in batches_by_med:
         batches_by_med[med_id].sort(key=lambda b: (b.expiry_date, b.id))
-    donor_exportable = _compute_exportable(facilities, medicines, forecasts, limits)
+    donor_exportable = _compute_exportable(req.facilities, req.medicines, req.forecasts, req.limits)
     return _DonorPools(
         batch_rem=batch_rem, donor_exportable=donor_exportable, batches_by_med=batches_by_med
     )
@@ -214,7 +214,7 @@ def _pick_best_batch(
     best: _MatchCandidate | None = None
     best_key: tuple[float, float] | None = None
     for batch in ctx.pools.batches_by_med.get(receiver_fc.medicine_id, []):
-        cand = _evaluate_batch(batch, receiver_fac, receiver_fc, remaining_need, ctx)
+        cand = _evaluate_batch((batch, receiver_fac), receiver_fc, remaining_need, ctx)
         if cand is None:
             continue
         rank_key = (cand.score, -cand.dist_km)
@@ -225,13 +225,13 @@ def _pick_best_batch(
 
 
 def _evaluate_batch(
-    batch: StockBatch,
-    receiver_fac: Facility,
+    sites: tuple[StockBatch, Facility],
     receiver_fc: ItemForecast,
     remaining_need: int,
     ctx: _MatchCtx,
 ) -> _MatchCandidate | None:
     """Validate pool, distance, and rejection rules for one donor batch."""
+    batch, receiver_fac = sites
     if batch.facility_id == receiver_fac.id:
         return None
     avail_batch = ctx.pools.batch_rem.get(batch.id, 0)
@@ -244,19 +244,19 @@ def _evaluate_batch(
     if dist_km > ctx.limits.max_distance_km or receiver_fc.stockout_date is None:
         return None
     return _build_timed_candidate(
-        batch, receiver_fc, remaining_need, (avail_batch, avail_donor), dist_km, ctx
+        batch, receiver_fc, (remaining_need, avail_batch, avail_donor), (dist_km, ctx)
     )
 
 
 def _build_timed_candidate(
     batch: StockBatch,
     receiver_fc: ItemForecast,
-    remaining_need: int,
-    avail: tuple[int, int],
-    dist_km: float,
-    ctx: _MatchCtx,
+    caps: tuple[int, int, int],
+    env: tuple[float, _MatchCtx],
 ) -> _MatchCandidate | None:
     """Check arrival deadline, shelf-life usability, and compute match score."""
+    remaining_need, avail_batch, avail_donor = caps
+    dist_km, ctx = env
     as_of = ctx.clock.today()
     hours = estimate_transit_hours(dist_km, ctx.limits)
     arrival_date = (ctx.clock.now() + timedelta(hours=hours)).date()
@@ -265,16 +265,16 @@ def _build_timed_candidate(
         receiver_fc.stockout_date is None or arrival_date >= receiver_fc.stockout_date
     ):
         return None
-    cap = min(remaining_need, avail[0], avail[1], ctx.limits.vehicle_capacity)
+    cap = min(remaining_need, avail_batch, avail_donor, ctx.limits.vehicle_capacity)
     qty = usable_transfer_quantity(batch, arrival_date, receiver_fc.average_daily_demand, cap)
     if qty <= 0:
         return None
-    score = score_candidate(
+    score_in = ScoreInput(
         receiver_fc.days_to_stockout or 0.0,
         (batch.expiry_date - as_of).days,
         dist_km,
         qty,
         remaining_need,
-        ctx.limits,
     )
+    score = score_candidate(score_in, ctx.limits)
     return _MatchCandidate(score, batch, qty, dist_km, hours, arrival_date, is_emergency)

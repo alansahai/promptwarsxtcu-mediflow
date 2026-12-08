@@ -21,7 +21,11 @@ from mediflow.config import (
     RANDOM_SEED,
     FacilitySpec,
 )
-from mediflow.data.seed_network import add_essential_network, apply_story_overrides
+from mediflow.data.seed_network import (
+    SeedMutableState,
+    add_essential_network,
+    apply_story_overrides,
+)
 from mediflow.domain.models import (
     ConsumptionRecord,
     Facility,
@@ -56,8 +60,11 @@ def build_seed(as_of: date) -> SeedBundle:
     dates = _history_dates(as_of)
     batches = _demo_batches(as_of)
     consumption = _demo_consumption(dates)
-    add_essential_network(facilities, dates, as_of, rng, batches, consumption)
-    apply_story_overrides(as_of, dates, batches, consumption)
+    state = SeedMutableState(
+        as_of=as_of, dates=dates, rng=rng, batches=batches, consumption=consumption
+    )
+    add_essential_network(facilities, state)
+    apply_story_overrides(state)
     return SeedBundle(
         facilities=facilities,
         medicines=medicines,

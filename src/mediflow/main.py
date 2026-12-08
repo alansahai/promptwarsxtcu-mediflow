@@ -3,6 +3,7 @@
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from types import MappingProxyType
 
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -13,7 +14,13 @@ from fastapi.staticfiles import StaticFiles
 
 from mediflow.api.deps import SlidingWindowRateLimiter, build_health_status
 from mediflow.api.routes import router as api_router
-from mediflow.config import CSP_POLICY, DEPARTURE_HOUR, AppSettings, load_settings
+from mediflow.config import (
+    CSP_POLICY,
+    DEPARTURE_HOUR,
+    AppSettings,
+    configure_logging,
+    load_settings,
+)
 from mediflow.data.repository import InMemoryRepository
 from mediflow.data.seed import build_seed
 from mediflow.domain.clock import FixedClock
@@ -26,19 +33,20 @@ from mediflow.domain.exceptions import (
     RateLimitError,
 )
 from mediflow.domain.models import HealthStatus
-from mediflow.logging_config import configure_logging
 from mediflow.services.engine import SupplyEngine
 
 logger = logging.getLogger(__name__)
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
-_STATUS_MAP: dict[type[MediflowError], int] = {
-    NotFoundError: status.HTTP_404_NOT_FOUND,
-    ConflictError: status.HTTP_409_CONFLICT,
-    DomainValidationError: status.HTTP_422_UNPROCESSABLE_ENTITY,
-    RateLimitError: status.HTTP_429_TOO_MANY_REQUESTS,
-    PayloadTooLargeError: status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-}
+_STATUS_MAP: MappingProxyType[type[MediflowError], int] = MappingProxyType(
+    {
+        NotFoundError: status.HTTP_404_NOT_FOUND,
+        ConflictError: status.HTTP_409_CONFLICT,
+        DomainValidationError: status.HTTP_422_UNPROCESSABLE_ENTITY,
+        RateLimitError: status.HTTP_429_TOO_MANY_REQUESTS,
+        PayloadTooLargeError: status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+    }
+)
 
 
 def create_app(settings: AppSettings | None = None) -> FastAPI:
@@ -148,6 +156,8 @@ def _register_exception_handlers(application: FastAPI) -> None:
         """Serialize Pydantic/FastAPI validation failures concisely."""
         return _validation_json_response(exc)
 
+    # Top-level safety net: broad Exception is intentional here so unhandled crashes
+    # are logged server-side and never leak stack traces or internals to HTTP clients.
     @application.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         """Log unexpected errors internally and return a safe 500 JSON payload."""

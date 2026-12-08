@@ -13,7 +13,19 @@ from mediflow.domain.models import (
     RiskLevel,
     StockBatch,
 )
-from mediflow.services.geo import estimate_transit_hours, haversine_km
+from mediflow.services.utils import transit_days_between
+
+
+@dataclass(frozen=True, slots=True)
+class ExpiryRequest:
+    """Inputs required to evaluate FEFO batch expiry across the network."""
+
+    facilities: list[Facility]
+    batches: list[StockBatch]
+    forecasts: dict[tuple[str, str], ItemForecast]
+    as_of: date
+    params: ExpiryParams
+    limits: TransferLimits
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,23 +38,19 @@ class _ExpiryCtx:
     limits: TransferLimits
 
 
-def assess_expiry(
-    facilities: list[Facility],
-    batches: list[StockBatch],
-    forecasts: dict[tuple[str, str], ItemForecast],
-    as_of: date,
-    params: ExpiryParams,
-    limits: TransferLimits,
-) -> list[ExpiryAssessment]:
+def assess_expiry(req: ExpiryRequest) -> list[ExpiryAssessment]:
     """Evaluate every non-empty batch for consumption before expiry."""
-    ctx = _ExpiryCtx({fac.id: fac for fac in facilities}, as_of, params, limits)
-    grouped = _group_nonzero_batches(batches)
-    forecasts_by_med = _index_forecasts_by_medicine(forecasts)
+    ctx = _ExpiryCtx({fac.id: fac for fac in req.facilities}, req.as_of, req.params, req.limits)
+    grouped = _group_nonzero_batches(req.batches)
+    forecasts_by_med = _index_forecasts_by_medicine(req.forecasts)
     assessments: list[ExpiryAssessment] = []
     for (fac_id, med_id), pair_batches in grouped.items():
         assessments.extend(
             _assess_pair_batches(
-                pair_batches, forecasts.get((fac_id, med_id)), forecasts_by_med.get(med_id, []), ctx
+                pair_batches,
+                req.forecasts.get((fac_id, med_id)),
+                forecasts_by_med.get(med_id, []),
+                ctx,
             )
         )
     return sorted(assessments, key=_expiry_sort_key)
@@ -95,7 +103,7 @@ def _assess_pair_batches(
     for batch in usable:
         results.append(
             _usable_assessment(
-                batch, consumed.get(batch.id, 0.0), local_forecast, peer_forecasts, ctx
+                batch, consumed.get(batch.id, 0.0), (local_forecast, peer_forecasts), ctx
             )
         )
     return results
@@ -121,17 +129,14 @@ def _expired_assessment(batch: StockBatch, days_left: int) -> ExpiryAssessment:
 def _usable_assessment(
     batch: StockBatch,
     raw_consumed: float,
-    local_forecast: ItemForecast | None,
-    peer_forecasts: list[ItemForecast],
+    forecasts_pair: tuple[ItemForecast | None, list[ItemForecast]],
     ctx: _ExpiryCtx,
 ) -> ExpiryAssessment:
     """Build an ExpiryAssessment for a non-expired lot."""
     days_left = (batch.expiry_date - ctx.as_of).days
     consumed = min(batch.quantity, round(raw_consumed))
     at_risk = max(0, batch.quantity - consumed)
-    action, reason = _recommend_action(
-        batch, days_left, at_risk, local_forecast, peer_forecasts, ctx
-    )
+    action, reason = _recommend_action(batch, (days_left, at_risk), forecasts_pair, ctx)
     return ExpiryAssessment(
         batch_id=batch.id,
         batch_number=batch.batch_number,
@@ -160,12 +165,24 @@ def _simulate_fefo_consumption(
     consumed = {batch.id: 0.0 for batch in usable}
     max_days = min(params.sim_cap_days, max((b.expiry_date - as_of).days for b in usable) + 1)
     for day_idx in range(max_days):
-        demand = _demand_for_day(forecast, day_idx)
-        if demand > params.demand_epsilon:
-            _consume_one_day(usable, remaining, consumed, demand, as_of + timedelta(days=day_idx))
-        if all(val <= 0.0 for val in remaining.values()):
+        if _step_fefo_day(usable, (remaining, consumed), forecast, (as_of, day_idx, params)):
             break
     return consumed
+
+
+def _step_fefo_day(
+    usable: list[StockBatch],
+    pools: tuple[dict[str, float], dict[str, float]],
+    forecast: ItemForecast,
+    step: tuple[date, int, ExpiryParams],
+) -> bool:
+    """Run one FEFO day and return True when all usable lots are depleted."""
+    remaining, consumed = pools
+    as_of, day_idx, params = step
+    demand = _demand_for_day(forecast, day_idx)
+    if demand > params.demand_epsilon:
+        _consume_one_day(usable, remaining, consumed, (demand, as_of + timedelta(days=day_idx)))
+    return all(val <= 0.0 for val in remaining.values())
 
 
 def _demand_for_day(forecast: ItemForecast, day_idx: int) -> float:
@@ -179,11 +196,10 @@ def _consume_one_day(
     usable: list[StockBatch],
     remaining: dict[str, float],
     consumed: dict[str, float],
-    demand: float,
-    current_day: date,
+    day_spec: tuple[float, date],
 ) -> None:
     """Deduct one day's demand across usable lots in FEFO order."""
-    to_consume = demand
+    to_consume, current_day = day_spec
     for batch in usable:
         if to_consume <= 0.0:
             break
@@ -197,15 +213,14 @@ def _consume_one_day(
 
 def _recommend_action(
     batch: StockBatch,
-    days_left: int,
-    at_risk: int,
-    local_forecast: ItemForecast | None,
-    peer_forecasts: list[ItemForecast],
+    counts: tuple[int, int],
+    forecasts_pair: tuple[ItemForecast | None, list[ItemForecast]],
     ctx: _ExpiryCtx,
 ) -> tuple[ExpiryAction, str]:
     """Pick the operational expiry action for a usable batch."""
+    days_left, at_risk = counts
     if at_risk > 0:
-        target = _find_higher_demand_target(batch, days_left, local_forecast, peer_forecasts, ctx)
+        target = _find_higher_demand_target(batch, days_left, forecasts_pair, ctx)
         if target is not None:
             return ExpiryAction.TRANSFER, _transfer_reason(at_risk, days_left, target)
         return ExpiryAction.DISCOUNT_OR_RETURN, _return_reason(at_risk, batch.quantity, days_left)
@@ -239,11 +254,11 @@ def _return_reason(at_risk: int, total: int, days_left: int) -> str:
 def _find_higher_demand_target(
     batch: StockBatch,
     days_left: int,
-    local_forecast: ItemForecast | None,
-    peer_forecasts: list[ItemForecast],
+    forecasts_pair: tuple[ItemForecast | None, list[ItemForecast]],
     ctx: _ExpiryCtx,
 ) -> tuple[str, float] | None:
     """Locate a nearby facility with higher demand to absorb at-risk stock."""
+    local_forecast, peer_forecasts = forecasts_pair
     origin = ctx.fac_map.get(batch.facility_id)
     if origin is None:
         return None
@@ -251,37 +266,42 @@ def _find_higher_demand_target(
     min_demand = max(ctx.params.demand_epsilon, local_demand * ctx.params.higher_demand_ratio)
     best: tuple[tuple[int, float, float], str, float] | None = None
     for candidate in peer_forecasts:
-        rank = _score_expiry_peer(batch, days_left, origin, candidate, min_demand, ctx)
+        rank = _score_expiry_peer(days_left, (origin, min_demand), candidate, ctx)
         if rank is not None and (best is None or rank < best[0]):
             best = (rank, candidate.facility_id, candidate.average_daily_demand)
     return (best[1], best[2]) if best is not None else None
 
 
 def _score_expiry_peer(
-    batch: StockBatch,
     days_left: int,
-    origin: Facility,
+    origin_spec: tuple[Facility, float],
     candidate: ItemForecast,
-    min_demand: float,
     ctx: _ExpiryCtx,
 ) -> tuple[int, float, float] | None:
     """Return a deterministic priority rank for a candidate transfer target, or None."""
-    if candidate.facility_id == batch.facility_id:
+    origin, min_demand = origin_spec
+    if (
+        candidate.facility_id == origin.id
+        or candidate.average_daily_demand <= ctx.params.demand_epsilon
+    ):
         return None
     dest = ctx.fac_map.get(candidate.facility_id)
     if dest is None:
         return None
-    dist = haversine_km(origin, dest, ctx.limits.earth_radius_km)
-    transit_days = estimate_transit_hours(dist, ctx.limits) / ctx.params.hours_per_day
+    dist, transit_days = transit_days_between(origin, dest, ctx.limits, ctx.params.hours_per_day)
     if (
         dist > ctx.limits.max_distance_km
         or days_left <= transit_days + ctx.params.transfer_buffer_days
     ):
         return None
-    qualifies = (
-        candidate.average_daily_demand >= min_demand
-        or candidate.risk in {RiskLevel.CRITICAL, RiskLevel.HIGH}
-    ) and candidate.average_daily_demand > ctx.params.demand_epsilon
-    if not qualifies:
+    if not _peer_qualifies(candidate, min_demand):
         return None
     return (0 if candidate.risk == RiskLevel.CRITICAL else 1, -candidate.average_daily_demand, dist)
+
+
+def _peer_qualifies(candidate: ItemForecast, min_demand: float) -> bool:
+    """Return True when a peer's demand or risk justifies receiving near-expiry stock."""
+    return candidate.average_daily_demand >= min_demand or candidate.risk in {
+        RiskLevel.CRITICAL,
+        RiskLevel.HIGH,
+    }

@@ -24,7 +24,7 @@ def rewrite_with_gemini(
     api_key = settings.gemini_api_key
     if not api_key:
         return None
-    request = _build_request(insight, facility, medicine, settings, api_key)
+    request = _build_request(insight, (facility, medicine), settings, api_key)
     return _execute_request(request, settings)
 
 
@@ -43,12 +43,12 @@ def _build_prompt(insight: Insight, facility: Facility, medicine: Medicine) -> s
 
 def _build_request(
     insight: Insight,
-    facility: Facility,
-    medicine: Medicine,
+    pair: tuple[Facility, Medicine],
     settings: AppSettings,
     api_key: str,
 ) -> urllib.request.Request:
     """Construct the non-PII Gemini generateContent HTTP request."""
+    facility, medicine = pair
     prompt = _build_prompt(insight, facility, medicine)
     payload = json.dumps(
         {
@@ -70,6 +70,7 @@ def _build_request(
 
 def _execute_request(request: urllib.request.Request, settings: AppSettings) -> str | None:
     """Execute the Gemini HTTP request and validate response size and content."""
+    # Network, timeout, and malformed-JSON errors intentionally fall back to offline text.
     try:
         with urllib.request.urlopen(request, timeout=settings.gemini_timeout_seconds) as resp:
             body = json.loads(resp.read().decode("utf-8"))
@@ -89,13 +90,8 @@ def _extract_text(body: object) -> str:
     if not isinstance(body, dict):
         return ""
     candidates = body.get("candidates")
-    if not isinstance(candidates, list) or not candidates:
-        return ""
-    first = candidates[0]
-    if not isinstance(first, dict):
-        return ""
-    parts = first.get("content", {}).get("parts")
-    if not isinstance(parts, list) or not parts:
-        return ""
-    raw = parts[0].get("text", "") if isinstance(parts[0], dict) else ""
+    first = candidates[0] if isinstance(candidates, list) and candidates else None
+    parts = first.get("content", {}).get("parts") if isinstance(first, dict) else None
+    part0 = parts[0] if isinstance(parts, list) and parts else None
+    raw = part0.get("text", "") if isinstance(part0, dict) else ""
     return raw.strip() if isinstance(raw, str) else ""
