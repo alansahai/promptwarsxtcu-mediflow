@@ -56,7 +56,10 @@
 
 .field-sm { min-width: 130px; }
 .field-md { min-width: 240px; }
+.field-grow { flex: 1; min-width: 240px; }
 .field-action { min-width: auto; }
+.ask-result { margin-top: 0.75rem; }
+.ask-result[hidden] { display: none; }
 
 label {
   font-size: 0.82rem;

@@ -1,4 +1,4 @@
-import { announce, byId, fetchJson, state } from "./api.js";
+import { announce, byId, el, fetchJson, state } from "./api.js";
 import { setupDrawerKeyboard } from "./drawer.js";
 import {
   populateSelectors,
@@ -80,6 +80,39 @@ async function handleSpikeSubmit(event) {
   }
 }
 
+async function handleAskSubmit(event) {
+  event.preventDefault();
+  const input = byId("ask-input");
+  const submitBtn = byId("ask-submit");
+  const q = input.value.trim();
+  if (!q) {
+    return;
+  }
+  submitBtn.disabled = true;
+  try {
+    const res = await fetchJson(`/api/v1/ask?q=${encodeURIComponent(q)}`);
+    renderAskResult(res);
+  } catch (err) {
+    byId("ask-result").hidden = false;
+    byId("ask-answer").textContent = `Ask error: ${err.message}`;
+    byId("ask-meta").textContent = "";
+    byId("ask-drivers").replaceChildren();
+    announce(byId("ask-answer").textContent);
+  } finally {
+    submitBtn.disabled = false;
+  }
+}
+
+function renderAskResult(res) {
+  byId("ask-result").hidden = false;
+  byId("ask-answer").textContent = res.explanation;
+  byId("ask-meta").textContent =
+    `${res.facility_id} · ${res.medicine_id} · Risk: ${res.risk} · Action: ${res.recommended_action} · Source: ${res.explanation_source}`;
+  const list = byId("ask-drivers");
+  list.replaceChildren(...res.drivers.map((bullet) => el("li", "", bullet)));
+  announce(res.explanation);
+}
+
 function setupControls() {
   byId("proposal-status-filter").addEventListener("change", () => renderProposals(refreshAll));
   byId("filter-risk").addEventListener("change", renderForecastTable);
@@ -89,6 +122,7 @@ function setupControls() {
   setupShowMore("expiry", "expiryLimit", 20, renderExpiryTable);
   setupShowMore("procurement", "procurementLimit", 20, renderProcurementTable);
   byId("spike-form").addEventListener("submit", handleSpikeSubmit);
+  byId("ask-form").addEventListener("submit", handleAskSubmit);
 }
 
 document.addEventListener("DOMContentLoaded", async () => {

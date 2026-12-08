@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, Path, Query
 
 from mediflow.api.deps import (
     ForecastFilters,
@@ -21,7 +21,12 @@ from mediflow.api.schemas import (
     SpikeSimulationRequest,
     TransferDecisionRequest,
 )
-from mediflow.config import FACILITY_ID_PATTERN, MEDICINE_ID_PATTERN, PROPOSAL_ID_PATTERN
+from mediflow.config import (
+    FACILITY_ID_PATTERN,
+    MAX_ASK_QUERY_LENGTH,
+    MEDICINE_ID_PATTERN,
+    PROPOSAL_ID_PATTERN,
+)
 from mediflow.domain.models import (
     DashboardSummary,
     ExpiryAssessment,
@@ -151,6 +156,19 @@ def get_decision_insight(
 ) -> Insight:
     """Return a plain-language decision explanation and chart projection for one item."""
     return engine.get_insight(facility_id=facility_id, medicine_id=medicine_id)
+
+
+@router.get(
+    "/ask",
+    response_model=Insight,
+    dependencies=[Depends(enforce_mutation_rate_limit)],
+)
+def ask_mediflow(
+    engine: EngineDep,
+    q: Annotated[str, Query(min_length=1, max_length=MAX_ASK_QUERY_LENGTH)],
+) -> Insight:
+    """Answer a natural-language supply query over forecasts, expiry, and procurement."""
+    return engine.ask(q)
 
 
 @router.get("/dashboard/summary", response_model=DashboardSummary)

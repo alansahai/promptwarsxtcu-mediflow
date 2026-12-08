@@ -1,0 +1,128 @@
+"""Tests for natural-language Ask MediFlow Q&A endpoint and intent matcher."""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from mediflow.data.repository import InMemoryRepository
+from mediflow.data.seed import build_seed
+from mediflow.domain.clock import FixedClock
+from mediflow.main import create_app
+from mediflow.services.engine import SupplyEngine
+
+
+def test_ask_stockout_intent_matches_facility_and_medicine(client: TestClient) -> None:
+    """Stockout query for FAC-A and MED-X returns deterministic Insight structure."""
+    res = client.get("/api/v1/ask", params={"q": "Why is FAC-A critical risk for MED-X?"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["facility_id"] == "FAC-A"
+    assert body["medicine_id"] == "MED-X"
+    assert body["explanation_source"] == "deterministic"
+    assert body["recommended_action"] == "TRANSFER"
+    assert "5 usable units cover" in body["explanation"]
+    assert f"{body['days_to_stockout']:.1f} days" in body["explanation"]
+    assert body["drivers"]
+
+
+def test_ask_matches_by_facility_and_medicine_name(client: TestClient) -> None:
+    """Natural-language names match entities without needing explicit FAC-/MED- codes."""
+    res = client.get(
+        "/api/v1/ask", params={"q": "What is the stockout risk at Riverside for Paracetamol?"}
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["facility_id"] == "FAC-A"
+    assert body["medicine_id"] == "MED-PARA"
+    assert body["explanation_source"] == "deterministic"
+
+
+def test_ask_expiry_intent_reports_fefo_at_risk_batches(client: TestClient) -> None:
+    """Expiry intent for FAC-B MED-X summarizes at-risk FEFO batch quantities."""
+    res = client.get("/api/v1/ask", params={"q": "What batches are expiring at FAC-B for MED-X?"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["facility_id"] == "FAC-B"
+    assert body["medicine_id"] == "MED-X"
+    assert body["explanation_source"] == "deterministic"
+    assert "at-risk expiry units" in body["explanation"]
+
+    none_risk = client.get("/api/v1/ask", params={"q": "Any expiry risk at FAC-A for MED-X?"})
+    assert none_risk.status_code == 200
+    assert "No batches have at-risk expiry quantities" in none_risk.json()["explanation"]
+
+
+def test_ask_procurement_intent_reports_order_plan(client: TestClient) -> None:
+    """Procurement query summarizes order quantity and reorder point."""
+    res = client.get("/api/v1/ask", params={"q": "What should we procure or reorder for MED-Z?"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["medicine_id"] == "MED-Z"
+    assert body["explanation_source"] == "deterministic"
+    assert "Procurement" in body["explanation"] or "replenishment" in body["explanation"]
+
+
+def test_ask_summary_intent_network_and_facility(client: TestClient) -> None:
+    """Summary intent returns KPIs globally or risk breakdown for a single facility."""
+    net = client.get("/api/v1/ask", params={"q": "Give me a network summary"})
+    assert net.status_code == 200
+    assert "stockouts addressable" in net.json()["explanation"]
+    assert net.json()["explanation_source"] == "deterministic"
+
+    fac_only = client.get("/api/v1/ask", params={"q": "Summary status for FAC-A"})
+    assert fac_only.status_code == 200
+    assert fac_only.json()["facility_id"] == "FAC-A"
+    assert "CRITICAL/HIGH risk" in fac_only.json()["explanation"]
+
+
+def test_ask_unknown_entity_returns_helpful_guidance(client: TestClient) -> None:
+    """Unrecognized facility or medicine reports catalogue guidance deterministically."""
+    res = client.get("/api/v1/ask", params={"q": "Status of Atlantis Clinic for Unobtainium"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["explanation_source"] == "deterministic"
+    assert "No facility or medicine" in body["explanation"]
+    assert "FAC-A" in body["explanation"]
+
+
+@pytest.mark.parametrize("bad_query", ["", "   ", "x" * 201])
+def test_ask_rejects_empty_whitespace_or_oversized_queries(
+    client: TestClient, bad_query: str
+) -> None:
+    """Empty, whitespace-only, and >200-char queries fail with HTTP 422."""
+    res = client.get("/api/v1/ask", params={"q": bad_query})
+    assert res.status_code == 422
+
+
+def test_ask_endpoint_enforces_rate_limit(settings_factory) -> None:
+    """GET /api/v1/ask enforces the sliding-window rate limiter."""
+    limited_app = create_app(settings=settings_factory(rate_limit_calls=2))
+    limited_client = TestClient(limited_app)
+    assert limited_client.get("/api/v1/ask", params={"q": "network summary"}).status_code == 200
+    assert limited_client.get("/api/v1/ask", params={"q": "network summary"}).status_code == 200
+    third = limited_client.get("/api/v1/ask", params={"q": "network summary"})
+    assert third.status_code == 429
+    assert third.json()["error"]["code"] == "rate_limited"
+
+
+def test_ask_gemini_rewrite_and_silent_fallback(
+    monkeypatch: pytest.MonkeyPatch, clock: FixedClock, settings_factory
+) -> None:
+    """When GEMINI_API_KEY is set, Ask uses Gemini text or silently falls back to deterministic."""
+    repo = InMemoryRepository(build_seed(clock.today()))
+    gemini_engine = SupplyEngine(repo, clock, settings_factory(gemini_api_key="test-key"))
+
+    monkeypatch.setattr(
+        "mediflow.services.ask.rewrite_with_gemini",
+        lambda *_args, **_kwargs: "Polished coordinator answer.",
+    )
+    ok = gemini_engine.ask("Why is FAC-A critical for MED-X?")
+    assert ok.explanation_source == "gemini"
+    assert ok.explanation == "Polished coordinator answer."
+
+    monkeypatch.setattr(
+        "mediflow.services.ask.rewrite_with_gemini",
+        lambda *_args, **_kwargs: None,
+    )
+    fallback = gemini_engine.ask("Why is FAC-A critical for MED-X?")
+    assert fallback.explanation_source == "deterministic"
+    assert "5 usable units cover" in fallback.explanation

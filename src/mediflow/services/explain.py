@@ -54,7 +54,7 @@ class _ActionContext:
 
 def build_insight(req: InsightRequest) -> Insight:
     """Build a decision insight and optionally rewrite its narrative via Gemini."""
-    return _maybe_rewrite(_deterministic_insight(req), req)
+    return _maybe_rewrite(build_deterministic_insight(req), req)
 
 
 def _maybe_rewrite(deterministic: Insight, req: InsightRequest) -> Insight:
@@ -69,7 +69,7 @@ def _maybe_rewrite(deterministic: Insight, req: InsightRequest) -> Insight:
     )
 
 
-def _deterministic_insight(req: InsightRequest) -> Insight:
+def build_deterministic_insight(req: InsightRequest) -> Insight:
     """Generate a transparent rule-based decision insight without network calls."""
     inbound = _inbound_proposals_for_pair(req.proposals, req.facility.id, req.medicine.id)
     best_tx = inbound[0] if inbound else None

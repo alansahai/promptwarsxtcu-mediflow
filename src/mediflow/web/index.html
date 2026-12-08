@@ -62,6 +62,36 @@
       </div>
     </section>
 
+    <section aria-labelledby="ask-heading" class="card section-block">
+      <div class="section-head">
+        <div>
+          <h2 id="ask-heading" class="section-title">Ask MediFlow</h2>
+          <p class="section-desc">Ask a plain-language question about stockout risk, near-expiry batches, procurement needs, or network status.</p>
+        </div>
+      </div>
+      <form id="ask-form" class="inline-form">
+        <div class="field field-grow">
+          <label for="ask-input">Supply question</label>
+          <input
+            id="ask-input"
+            name="q"
+            type="text"
+            maxlength="200"
+            placeholder="e.g. Why is FAC-A critical for MED-X?"
+            required
+          >
+        </div>
+        <div class="field field-action">
+          <button type="submit" class="btn btn-primary" id="ask-submit">Ask</button>
+        </div>
+      </form>
+      <div id="ask-result" class="ask-result" hidden aria-live="polite">
+        <p id="ask-answer" class="feedback-line"></p>
+        <p id="ask-meta" class="kpi-sub"></p>
+        <ul id="ask-drivers" class="driver-list"></ul>
+      </div>
+    </section>
+
     <section aria-labelledby="spike-heading" class="card section-block">
       <div class="section-head">
         <div>

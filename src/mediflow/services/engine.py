@@ -27,6 +27,7 @@ from mediflow.domain.models import (
     TransferProposal,
     TransferStatus,
 )
+from mediflow.services.ask import AskContext, answer_query
 from mediflow.services.expiry import ExpiryRequest, assess_expiry
 from mediflow.services.explain import InsightRequest, build_insight
 from mediflow.services.forecasting import NetworkForecastInput, forecast_network
@@ -297,8 +298,8 @@ class SupplyEngine:
         """Return cached regional KPIs."""
         return self.snapshot().summary
 
-    def get_insight(self, facility_id: str, medicine_id: str) -> Insight:
-        """Build or enhance the decision explanation for one facility-medicine pair."""
+    def build_insight_request(self, facility_id: str, medicine_id: str) -> InsightRequest:
+        """Assemble the immutable request object needed to explain one pair."""
         facility = self._repo.get_facility(facility_id)
         medicine = self._repo.get_medicine(medicine_id)
         snap = self.snapshot()
@@ -310,7 +311,7 @@ class SupplyEngine:
             ),
             None,
         )
-        req = InsightRequest(
+        return InsightRequest(
             facility,
             medicine,
             snap.forecasts[(facility.id, medicine.id)],
@@ -323,7 +324,28 @@ class SupplyEngine:
             self._params.transfer,
             self._settings,
         )
-        return build_insight(req)
+
+    def get_insight(self, facility_id: str, medicine_id: str) -> Insight:
+        """Build or enhance the decision explanation for one facility-medicine pair."""
+        return build_insight(self.build_insight_request(facility_id, medicine_id))
+
+    def ask(self, query: str) -> Insight:
+        """Answer a natural-language supply question over the current snapshot."""
+        snap = self.snapshot()
+        ctx = AskContext(
+            query=query,
+            forecasts=snap.forecasts,
+            expiry=snap.expiry,
+            proposals=snap.proposals,
+            procurement=snap.procurement,
+            summary=snap.summary,
+            facilities=self._repo.list_facilities(),
+            medicines=self._repo.list_medicines(),
+            batches=self._repo.list_batches(),
+            transfer_limits=self._params.transfer,
+            settings=self._settings,
+        )
+        return answer_query(ctx)
 
     def approve_transfer(self, proposal_id: str, reviewer: str, reason: str) -> TransferProposal:
         """Approve a pending transfer, deduct donor batch stock, and record inbound transit."""
