@@ -19,6 +19,7 @@ INTENT_KEYWORDS: MappingProxyType[str, tuple[str, ...]] = MappingProxyType(
         "stockout": (
             "stockout",
             "stock-out",
+            "stock out",
             "shortage",
             "risk",
             "critical",
@@ -27,6 +28,8 @@ INTENT_KEYWORDS: MappingProxyType[str, tuple[str, ...]] = MappingProxyType(
             "move",
             "cover",
             "forecast",
+            "run out",
+            "running out",
         ),
         "summary": ("summary", "overview", "status", "kpi", "network", "dashboard", "report"),
     }
@@ -57,6 +60,8 @@ STOP_WORDS = frozenset(
         "from",
         "that",
         "this",
+        "who",
+        "will",
         "have",
         "running",
         "out",
@@ -147,14 +152,26 @@ def detect_intent(query: str) -> str:
 def match_entity(
     query: str, items: Sequence[EntityT], key_fn: Callable[[EntityT], tuple[str, str]]
 ) -> EntityT | None:
-    """Match the most specific entity referenced by ID or distinctive name token."""
+    """Match the most specific entity referenced by ID, spoken label, or name token."""
     lower = query.lower()
     tokens = set(tokenize(lower))
     for item in items:
         entity_id, _ = key_fn(item)
-        if entity_id.lower() in tokens:
+        if _matches_id_or_alias(entity_id, lower, tokens):
             return item
     return _match_by_name(lower, tokens, items, key_fn)
+
+
+def _matches_id_or_alias(entity_id: str, lower: str, tokens: set[str]) -> bool:
+    """Match exact code (`FAC-A`) or spoken alias (`Facility A`, `Medicine X`)."""
+    lower_id = entity_id.lower()
+    if lower_id in tokens:
+        return True
+    if "-" not in lower_id:
+        return False
+    prefix, suffix = lower_id.split("-", 1)
+    word = {"fac": "facility", "med": "medicine"}.get(prefix)
+    return bool(word and re.search(rf"\b{word}\s+{re.escape(suffix)}\b", lower))
 
 
 def _match_by_name(
@@ -175,8 +192,12 @@ def _match_by_name(
 
 
 def has_unknown_target(query: str) -> bool:
-    """Return True when unmatched queries name specific unrecognized words."""
-    tokens = tokenize(query)
+    """Return True when unmatched queries lack domain cues or name unknown words."""
+    lower = query.lower()
+    tokens = tokenize(lower)
+    has_cue = any(kw in tokens or kw in lower for kw in KNOWN_TERMS)
+    if not has_cue:
+        return True
     if any(t in NETWORK_WORDS for t in tokens):
         return False
     return any(len(t) >= 3 and t not in KNOWN_TERMS for t in tokens)

@@ -58,7 +58,7 @@ def test_ask_stockout_intent_matches_facility_and_medicine(client: TestClient) -
 
 
 def test_ask_matches_by_facility_and_medicine_name(client: TestClient) -> None:
-    """Natural-language names match entities without needing explicit FAC-/MED- codes."""
+    """Natural-language names and 'Facility A / Medicine X' aliases resolve accurately."""
     res = client.get(
         "/api/v1/ask", params={"q": "What is the stockout risk at Riverside for Paracetamol?"}
     )
@@ -67,6 +67,14 @@ def test_ask_matches_by_facility_and_medicine_name(client: TestClient) -> None:
     assert body["facility_id"] == "FAC-A"
     assert body["medicine_id"] == "MED-PARA"
     assert body["explanation_source"] == "deterministic"
+
+    alias = client.get("/api/v1/ask", params={"q": "Will Facility A run out of Medicine X?"})
+    assert alias.status_code == 200
+    alias_body = alias.json()
+    assert alias_body["facility_id"] == "FAC-A"
+    assert alias_body["medicine_id"] == "MED-X"
+    assert alias_body["recommended_action"] == "TRANSFER"
+    assert "5 usable units cover" in alias_body["explanation"]
 
 
 def test_ask_expiry_intent_reports_fefo_at_risk_batches(client: TestClient) -> None:
@@ -107,9 +115,13 @@ def test_ask_summary_intent_network_and_facility(client: TestClient) -> None:
     assert "CRITICAL/HIGH risk" in fac_only.json()["explanation"]
 
 
-def test_ask_unknown_entity_returns_helpful_guidance(client: TestClient) -> None:
-    """Unrecognized facility or medicine reports catalogue guidance deterministically."""
-    res = client.get("/api/v1/ask", params={"q": "Status of Atlantis Clinic for Unobtainium"})
+@pytest.mark.parametrize(
+    "unknown_q",
+    ["Status of Atlantis Clinic for Unobtainium", "asdfghjkl qwerty 123"],
+)
+def test_ask_unknown_entity_returns_helpful_guidance(client: TestClient, unknown_q: str) -> None:
+    """Unrecognized entity or gibberish returns catalogue guidance deterministically."""
+    res = client.get("/api/v1/ask", params={"q": unknown_q})
     assert res.status_code == 200
     body = res.json()
     assert body["explanation_source"] == "deterministic"

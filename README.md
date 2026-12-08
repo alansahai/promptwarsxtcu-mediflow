@@ -106,7 +106,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full layered details and Bi
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m uvicorn mediflow.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn --app-dir src mediflow.main:app --host 127.0.0.1 --port 8000
 # Open http://127.0.0.1:8000 (API docs at http://127.0.0.1:8000/docs)
 ```
 
