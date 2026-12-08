@@ -6,8 +6,41 @@ from fastapi.testclient import TestClient
 from mediflow.data.repository import InMemoryRepository
 from mediflow.data.seed import build_seed
 from mediflow.domain.clock import FixedClock
+from mediflow.domain.exceptions import DomainValidationError
 from mediflow.main import create_app
+from mediflow.services.ask_intent import (
+    detect_intent,
+    has_unknown_target,
+    match_entity,
+    normalize_query,
+    parse_query,
+)
 from mediflow.services.engine import SupplyEngine
+
+
+def test_ask_intent_parse_query_and_matchers(seeded_engine: SupplyEngine) -> None:
+    """Intent parser normalises text, classifies intents, and resolves ID or name entities."""
+    facilities = seeded_engine.list_facilities()
+    medicines = seeded_engine.list_medicines()
+
+    parsed = parse_query("  Why is FAC-A expiring MED-X?  ", facilities, medicines)
+    assert parsed.cleaned_query == "Why is FAC-A expiring MED-X?"
+    assert parsed.intent == "expiry"
+    assert parsed.facility is not None and parsed.facility.id == "FAC-A"
+    assert parsed.medicine is not None and parsed.medicine.id == "MED-X"
+    assert parsed.unknown_target is False
+
+    assert detect_intent("Reorder plan for Amoxicillin") == "procurement"
+    assert detect_intent("Critical stockout risk tomorrow") == "stockout"
+    assert detect_intent("Hello") == "summary"
+
+    named_med = match_entity("Check Paracetamol coverage", medicines, lambda m: (m.id, m.name))
+    assert named_med is not None and named_med.id == "MED-PARA"
+    assert has_unknown_target("Status of Atlantis Clinic") is True
+    assert has_unknown_target("Give me a network summary") is False
+    assert normalize_query("  ok  ") == "ok"
+    with pytest.raises(DomainValidationError):
+        normalize_query("   ")
 
 
 def test_ask_stockout_intent_matches_facility_and_medicine(client: TestClient) -> None:

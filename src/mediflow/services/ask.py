@@ -1,13 +1,9 @@
-"""Natural-language Q&A service using deterministic intent and entity matching."""
+"""Intent-specific Ask MediFlow response builder over existing analytics services."""
 
-import re
-from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import TypeVar
 
-from mediflow.config import MAX_ASK_QUERY_LENGTH, AppSettings, TransferLimits
-from mediflow.domain.exceptions import DomainValidationError
+from mediflow.config import AppSettings, TransferLimits
 from mediflow.domain.models import (
     DashboardSummary,
     ExpiryAssessment,
@@ -20,89 +16,10 @@ from mediflow.domain.models import (
     StockBatch,
     TransferProposal,
 )
+from mediflow.services.ask_intent import ParsedQuery, parse_query
 from mediflow.services.explain import InsightRequest, build_deterministic_insight
 from mediflow.services.gemini_adapter import rewrite_with_gemini
 
-EntityT = TypeVar("EntityT")
-
-_INTENT_KEYWORDS: MappingProxyType[str, tuple[str, ...]] = MappingProxyType(
-    {
-        "expiry": ("expiry", "expire", "expiring", "expired", "fefo", "wastage", "waste", "shelf"),
-        "procurement": ("procure", "procurement", "order", "reorder", "purchase", "replenish"),
-        "stockout": (
-            "stockout",
-            "stock-out",
-            "shortage",
-            "risk",
-            "critical",
-            "high",
-            "transfer",
-            "move",
-            "cover",
-            "forecast",
-        ),
-        "summary": ("summary", "overview", "status", "kpi", "network", "dashboard", "report"),
-    }
-)
-_NETWORK_WORDS = frozenset(
-    {"network", "region", "regional", "overall", "all", "everything", "across", "top", "any"}
-)
-_STOP_WORDS = frozenset(
-    {
-        "what",
-        "which",
-        "where",
-        "when",
-        "how",
-        "much",
-        "many",
-        "need",
-        "needs",
-        "needed",
-        "does",
-        "about",
-        "show",
-        "give",
-        "tell",
-        "check",
-        "find",
-        "with",
-        "from",
-        "that",
-        "this",
-        "have",
-        "running",
-        "out",
-        "soon",
-        "batches",
-        "batch",
-        "items",
-        "item",
-        "facilities",
-        "facility",
-        "medicines",
-        "medicine",
-        "hospital",
-        "clinic",
-        "health",
-        "centre",
-        "center",
-        "district",
-        "pharmacy",
-        "stock",
-        "tablet",
-        "tablets",
-        "syrup",
-        "solution",
-        "oral",
-        "injection",
-    }
-)
-_KNOWN_TERMS = (
-    frozenset(kw for words in _INTENT_KEYWORDS.values() for kw in words)
-    | _NETWORK_WORDS
-    | _STOP_WORDS
-)
 _RISK_ORDER = MappingProxyType(
     {RiskLevel.CRITICAL: 0, RiskLevel.HIGH: 1, RiskLevel.MEDIUM: 2, RiskLevel.LOW: 3}
 )
@@ -126,64 +43,12 @@ class AskContext:
 
 
 def answer_query(ctx: AskContext) -> Insight:
-    """Resolve intent and entities deterministically, then optionally polish via Gemini."""
-    cleaned = ctx.query.strip()
-    if not cleaned or len(cleaned) > MAX_ASK_QUERY_LENGTH:
-        raise DomainValidationError(
-            f"Query must be between 1 and {MAX_ASK_QUERY_LENGTH} characters."
-        )
-    intent = detect_intent(cleaned)
-    fac = _match_entity(cleaned, ctx.facilities, lambda f: (f.id, f.name))
-    med = _match_entity(cleaned, ctx.medicines, lambda m: (m.id, m.name))
-    anchor_fac, anchor_med = _anchor_pair(ctx, fac, med)
+    """Parse intent/entities deterministically, answer via services, and optionally polish."""
+    parsed = parse_query(ctx.query, ctx.facilities, ctx.medicines)
+    anchor_fac, anchor_med = _anchor_pair(ctx, parsed.facility, parsed.medicine)
     base = _build_base_insight(ctx, anchor_fac, anchor_med)
-    answered = _apply_intent(ctx, base, intent, (fac, med))
+    answered = _apply_intent(ctx, base, parsed)
     return _maybe_polish_answer(answered, (anchor_fac, anchor_med), ctx.settings)
-
-
-def detect_intent(query: str) -> str:
-    """Classify natural-language query intent from deterministic keyword matches."""
-    lower = query.lower()
-    tokens = set(_tokenize(lower))
-    for intent in ("expiry", "procurement", "stockout", "summary"):
-        if any(kw in tokens or kw in lower for kw in _INTENT_KEYWORDS[intent]):
-            return intent
-    return "summary"
-
-
-def _tokenize(text: str) -> list[str]:
-    """Extract lowercase alphanumeric/hyphen tokens from free text."""
-    return re.findall(r"[a-z0-9]+(?:-[a-z0-9]+)*", text.lower())
-
-
-def _match_entity(
-    query: str, items: Sequence[EntityT], key_fn: Callable[[EntityT], tuple[str, str]]
-) -> EntityT | None:
-    """Match the most specific entity referenced by ID or distinctive name token."""
-    lower = query.lower()
-    tokens = set(_tokenize(lower))
-    for item in items:
-        entity_id, _ = key_fn(item)
-        if entity_id.lower() in tokens:
-            return item
-    return _match_by_name(lower, tokens, items, key_fn)
-
-
-def _match_by_name(
-    lower_query: str,
-    tokens: set[str],
-    items: Sequence[EntityT],
-    key_fn: Callable[[EntityT], tuple[str, str]],
-) -> EntityT | None:
-    """Match an entity by full name substring or distinctive non-stopword token."""
-    for item in items:
-        _, name = key_fn(item)
-        if name.lower() in lower_query:
-            return item
-        words = [w for w in _tokenize(name) if len(w) >= 3 and w not in _STOP_WORDS]
-        if any(w in tokens for w in words):
-            return item
-    return None
 
 
 def _anchor_pair(
@@ -195,9 +60,7 @@ def _anchor_pair(
     fac_id = fac.id if fac else None
     med_id = med.id if med else None
     top = _pick_top_forecast(ctx, fac_id, med_id)
-    resolved_fac = _resolve_facility(ctx, fac, top)
-    resolved_med = _resolve_medicine(ctx, med, top)
-    return resolved_fac, resolved_med
+    return _resolve_facility(ctx, fac, top), _resolve_medicine(ctx, med, top)
 
 
 def _resolve_facility(ctx: AskContext, fac: Facility | None, top: ItemForecast | None) -> Facility:
@@ -261,29 +124,25 @@ def _build_base_insight(ctx: AskContext, fac: Facility, med: Medicine) -> Insigh
     return build_deterministic_insight(req)
 
 
-def _apply_intent(
-    ctx: AskContext, base: Insight, intent: str, matched: tuple[Facility | None, Medicine | None]
-) -> Insight:
-    """Tailor deterministic explanation and drivers to the detected intent."""
-    fac, med = matched
-    if fac is None and med is None and _has_unknown_target(ctx.query):
-        return _format_unknown_answer(ctx.query.strip(), base)
-    if intent == "expiry":
-        return _format_expiry_answer(ctx, base, matched)
-    if intent == "procurement":
-        return _format_procurement_answer(ctx, base, matched)
-    if intent == "summary" and (fac is None or med is None):
-        return _format_summary_answer(ctx, base, fac)
+def _update_insight(base: Insight, explanation: str, drivers: list[str] | None = None) -> Insight:
+    """Return a copy of `base` with updated deterministic explanation and optional drivers."""
+    updates: dict[str, object] = {"explanation": explanation, "explanation_source": "deterministic"}
+    if drivers is not None:
+        updates["drivers"] = drivers
+    return base.model_copy(update=updates)
+
+
+def _apply_intent(ctx: AskContext, base: Insight, parsed: ParsedQuery) -> Insight:
+    """Tailor deterministic explanation and drivers to the parsed intent."""
+    if parsed.unknown_target:
+        return _format_unknown_answer(parsed.cleaned_query, base)
+    if parsed.intent == "expiry":
+        return _format_expiry_answer(ctx, base, (parsed.facility, parsed.medicine))
+    if parsed.intent == "procurement":
+        return _format_procurement_answer(ctx, base, (parsed.facility, parsed.medicine))
+    if parsed.intent == "summary" and (parsed.facility is None or parsed.medicine is None):
+        return _format_summary_answer(ctx, base, parsed.facility)
     return base
-
-
-def _has_unknown_target(query: str) -> bool:
-    """Return True when unmatched queries name specific unrecognized words."""
-    tokens = _tokenize(query)
-    if any(t in _NETWORK_WORDS for t in tokens):
-        return False
-    unknown = [t for t in tokens if len(t) >= 3 and t not in _KNOWN_TERMS]
-    return bool(unknown)
 
 
 def _format_unknown_answer(cleaned_query: str, base: Insight) -> Insight:
@@ -298,9 +157,7 @@ def _format_unknown_answer(cleaned_query: str, base: Insight) -> Insight:
         "Known facility codes: FAC-A, FAC-B, FAC-C, FAC-04..FAC-11",
         f"Current highest-risk item: {base.facility_id} ({base.medicine_id})",
     ]
-    return base.model_copy(
-        update={"explanation": text, "drivers": drivers, "explanation_source": "deterministic"}
-    )
+    return _update_insight(base, text, drivers)
 
 
 def _format_expiry_answer(
@@ -309,12 +166,12 @@ def _format_expiry_answer(
     """Summarize FEFO near-expiry lots matching the queried scope."""
     scoped = _scoped_expiry_risks(ctx.expiry, matched)
     if not scoped:
-        text = (
+        return _update_insight(
+            base,
             f"No batches have at-risk expiry quantities for {base.facility_id} "
             f"{base.medicine_id}; wastage avoided across the network is "
-            f"{ctx.summary.wastage_avoided_units} units."
+            f"{ctx.summary.wastage_avoided_units} units.",
         )
-        return base.model_copy(update={"explanation": text, "explanation_source": "deterministic"})
     top = scoped[0]
     total_risk = sum(e.at_risk_quantity for e in scoped)
     text = (
@@ -328,9 +185,7 @@ def _format_expiry_answer(
         f"{e.at_risk_quantity}/{e.quantity} at risk in {e.days_to_expiry}d ({e.action.value})"
         for e in scoped[:3]
     ]
-    return base.model_copy(
-        update={"explanation": text, "drivers": drivers, "explanation_source": "deterministic"}
-    )
+    return _update_insight(base, text, drivers)
 
 
 def _scoped_expiry_risks(
@@ -360,16 +215,11 @@ def _format_procurement_answer(
         if (fac is None or p.facility_id == fac.id) and (med is None or p.medicine_id == med.id)
     ]
     if not scoped:
-        text = (
+        return _update_insight(
+            base,
             f"No replenishment orders are currently triggered for {base.facility_id} "
-            f"{base.medicine_id}; net stock covers demand above its reorder point."
+            f"{base.medicine_id}; net stock covers demand above its reorder point.",
         )
-        return base.model_copy(update={"explanation": text, "explanation_source": "deterministic"})
-    return _build_procurement_insight(base, scoped)
-
-
-def _build_procurement_insight(base: Insight, scoped: list[ProcurementRecommendation]) -> Insight:
-    """Format explanation and drivers from non-empty procurement matches."""
     top = scoped[0]
     text = (
         f"Procurement recommended for {top.facility_id} {top.medicine_id}: order "
@@ -382,9 +232,7 @@ def _build_procurement_insight(base: Insight, scoped: list[ProcurementRecommenda
         f"net {p.net_position:.0f} <= ROP {p.reorder_point:.0f}"
         for p in scoped[:3]
     ]
-    return base.model_copy(
-        update={"explanation": text, "drivers": drivers, "explanation_source": "deterministic"}
-    )
+    return _update_insight(base, text, drivers)
 
 
 def _format_summary_answer(ctx: AskContext, base: Insight, fac: Facility | None) -> Insight:
@@ -393,19 +241,19 @@ def _format_summary_answer(ctx: AskContext, base: Insight, fac: Facility | None)
     if fac is not None:
         fac_fc = [f for f in ctx.forecasts.values() if f.facility_id == fac.id]
         risk_cnt = sum(1 for f in fac_fc if f.risk in (RiskLevel.CRITICAL, RiskLevel.HIGH))
-        text = (
+        return _update_insight(
+            base,
             f"{fac.name} ({fac.id}) has {risk_cnt} items at CRITICAL/HIGH risk across "
             f"{len(fac_fc)} medicines; most urgent is {base.medicine_id} "
-            f"({base.risk.value}, {base.usable_stock} usable units)."
+            f"({base.risk.value}, {base.usable_stock} usable units).",
         )
-        return base.model_copy(update={"explanation": text, "explanation_source": "deterministic"})
-    text = (
+    return _update_insight(
+        base,
         f"Network status as of {s.as_of.isoformat()}: {s.items_at_risk} items at risk "
         f"({s.critical_items} critical, {s.high_items} high), {s.stockouts_addressable} "
         f"stockouts addressable, {s.open_proposals} open proposals, and "
-        f"{s.wastage_avoided_units} expiry units protected."
+        f"{s.wastage_avoided_units} expiry units protected.",
     )
-    return base.model_copy(update={"explanation": text, "explanation_source": "deterministic"})
 
 
 def _maybe_polish_answer(

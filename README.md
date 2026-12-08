@@ -184,7 +184,8 @@ Each Python and frontend module owns a single responsibility:
 - `src/mediflow/services/redistribution.py` — Priority-queue receiver-to-batch transfer matching (`O(R log R + B log B)`).
 - `src/mediflow/services/procurement.py` — Safety-stock, reorder-point, and transfer-aware purchase order calculator.
 - `src/mediflow/services/gemini_adapter.py` — Optional non-PII Gemini REST rewrite client with silent fallback.
-- `src/mediflow/services/ask.py` — Deterministic intent/entity Q&A matcher over supply state with optional Gemini rewrite.
+- `src/mediflow/services/ask_intent.py` — Query normalisation, lookup tables, intent classification, and entity matching.
+- `src/mediflow/services/ask.py` — Intent-specific Ask MediFlow response builder over analytics services and Gemini rewrite.
 - `src/mediflow/services/explain.py` — Deterministic decision rationale builder, block-reason diagnosis, and 30-day projection.
 - `src/mediflow/services/summary.py` — Dashboard KPI aggregator (`items_at_risk`, `stockouts_addressable`, `wastage_avoided`).
 - `src/mediflow/services/engine.py` — `SnapshotCache` and `SupplyEngine` orchestrating analytics, approvals, and simulations.
