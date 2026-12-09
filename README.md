@@ -31,7 +31,7 @@ flowchart LR
     SEED["Deterministic Seeder (Demo + 8x12 Network)"] --> REPO
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full layered details and Big-O complexity notes.
+See [docs/PROBLEM_ALIGNMENT.md](docs/PROBLEM_ALIGNMENT.md) for the feature-to-code/test traceability matrix and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for full layered details and Big-O complexity notes.
 
 ---
 
