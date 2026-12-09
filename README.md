@@ -99,7 +99,7 @@ See [docs/PROBLEM_ALIGNMENT.md](docs/PROBLEM_ALIGNMENT.md) for the feature-to-co
    - Plus **8 generated facilities** (`FAC-04`..`FAC-11`) and **12 essential medicines** (Paracetamol, Amoxicillin, ORS, Insulin, Metformin, Amlodipine, Salbutamol, Oxytocin, Zinc, Artemether-lumefantrine, Ciprofloxacin, Adrenaline) with **90 days** of seeded history (`RANDOM_SEED = 20261206`).
 2. **Immediate Alert:** `FAC-A` consumes `1.25/day` of Medicine X and hits stockout in **`4.0 days` (`CRITICAL`)**.
 3. **Automated Match:** MediFlow flags `FAC-B`'s near-expiry lot (`LOT-X-B-1`, 40 units expiring in 45d) as at-risk for expiry and proposes transferring units from `FAC-B` to `FAC-A` (`33.4 km`, same-day arrival) with `PENDING_APPROVAL`.
-4. **Live Simulation:** Use **Simulate Demand Spike** in the UI (or `POST /api/v1/simulate/consumption-spike`) to inject a surge and watch forecasts, proposals, and procurement recompute immediately.
+4. **What-If Simulation:** Use **Simulate Demand Spike** in the UI (or `POST /api/v1/simulate/consumption-spike`) to preview simulated forecasts, proposals, and KPI deltas over an isolated overlay (**Simulation only, live data unchanged**).
 
 ---
 
@@ -133,7 +133,7 @@ Optional `.env` configuration (copy `.env.example` to `.env`):
 | `GET` | `/api/v1/insights/{facility_id}/{medicine_id}` | AI decision rationale & 30-day projection |
 | `GET` | `/api/v1/ask?q=...` | Natural-language Q&A over supply state (max 200 chars, rate-limited) |
 | `GET` | `/api/v1/dashboard/summary` | Network KPIs |
-| `POST` | `/api/v1/simulate/consumption-spike` | Inject demand surge & recompute network |
+| `POST` | `/api/v1/simulate/consumption-spike` | Non-mutating what-if surge returning forecast, proposals & KPI deltas |
 
 ---
 
@@ -144,7 +144,7 @@ make lint       # ruff check . && ruff format --check .
 make lint-js    # npx --yes eslint src/mediflow/web/*.js
 make typecheck  # mypy src (strict mode)
 make quality    # python scripts/check_function_length.py (0 functions > 30 lines)
-make test       # pytest --cov (66 tests, ~98% coverage)
+make test       # pytest --cov (72 tests, ~98% coverage)
 ```
 
 ---

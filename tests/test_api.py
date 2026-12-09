@@ -14,6 +14,7 @@ def test_all_read_endpoints_and_ui_load(client: TestClient) -> None:
     assert 'id="procurement-more"' in html
     assert "Stockouts Addressable" in html
     assert "Not yet executed." in html
+    assert "Simulation only, live data unchanged" in html
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/api.js").status_code == 200
     assert client.get("/static/render.js").status_code == 200
@@ -108,7 +109,11 @@ def test_transfer_approve_and_reject_audit_lifecycle(client: TestClient) -> None
 
 
 def test_simulate_consumption_spike_recomputes_risk(client: TestClient) -> None:
-    """Simulating a demand spike recomputes forecasts and returns updated risk."""
+    """Simulating a demand spike returns forecast, proposals, and KPI deltas non-mutatingly."""
+    before_summary = client.get("/api/v1/dashboard/summary").json()
+    before_fc = client.get("/api/v1/forecast?facility=FAC-C&medicine=MED-Z").json()
+    before_props = client.get("/api/v1/transfers/proposals?limit=500").json()
+
     res = client.post(
         "/api/v1/simulate/consumption-spike",
         json={
@@ -120,8 +125,17 @@ def test_simulate_consumption_spike_recomputes_risk(client: TestClient) -> None:
     )
     assert res.status_code == 200
     body = res.json()
+    assert body["simulated_only"] is True
     assert body["units_injected"] == 90
     assert body["risk"] in {"CRITICAL", "HIGH", "MEDIUM"}
+    assert body["forecast"]["facility_id"] == "FAC-C"
+    assert body["forecast"]["medicine_id"] == "MED-Z"
+    assert isinstance(body["proposals"], list)
+    assert "items_at_risk_delta" in body["kpi_deltas"]
+
+    assert client.get("/api/v1/dashboard/summary").json() == before_summary
+    assert client.get("/api/v1/forecast?facility=FAC-C&medicine=MED-Z").json() == before_fc
+    assert client.get("/api/v1/transfers/proposals?limit=500").json() == before_props
 
 
 def test_input_validation_and_error_responses(client: TestClient) -> None:

@@ -17,8 +17,8 @@ from mediflow.domain.insights import (
     DashboardSummary,
     HealthStatus,
     Insight,
+    KpiDelta,
     ProjectionPoint,
-    SpikeResult,
 )
 
 __all__ = [
@@ -34,6 +34,7 @@ __all__ = [
     "InboundSource",
     "Insight",
     "ItemForecast",
+    "KpiDelta",
     "Medicine",
     "ProcurementRecommendation",
     "ProjectionPoint",
@@ -317,3 +318,19 @@ class ProcurementRecommendation(_Model):
     order_by: date
     urgency: Urgency
     reason: str
+
+
+class SpikeResult(_Model):
+    """Outcome of a non-mutating what-if demand surge simulation."""
+
+    facility_id: str
+    medicine_id: str
+    units_injected: int = Field(ge=1)
+    days: int = Field(ge=1)
+    simulated_only: bool = True
+    risk: RiskLevel
+    days_to_stockout: float | None = None
+    stockout_date: date | None = None
+    forecast: ItemForecast
+    proposals: list[TransferProposal]
+    kpi_deltas: KpiDelta

@@ -79,20 +79,45 @@ def test_demo_scenario_facility_a_stockout_and_b_donor_proposal(
 def test_engine_caches_by_version_and_invalidates_on_mutation(
     seeded_engine: SupplyEngine,
 ) -> None:
-    """Snapshot object is reused when version is unchanged and rebuilt on spike/approval."""
+    """Snapshot is reused across reads and what-if simulations, and rebuilt on approval."""
     snap_1 = seeded_engine.snapshot()
     snap_2 = seeded_engine.snapshot()
     assert snap_1 is snap_2
 
     seeded_engine.simulate_spike("FAC-C", "MED-X", extra_units_per_day=5, days=3)
+    assert seeded_engine.snapshot() is snap_1
+
+    prop_id = snap_1.proposals[0].id
+    seeded_engine.approve_transfer(prop_id, "Dr. Priya Nair", "Confirm cache invalidation")
     snap_3 = seeded_engine.snapshot()
     assert snap_3 is not snap_1
     assert snap_3.version > snap_1.version
 
 
+def test_simulate_spike_returns_deltas_without_mutating_live_snapshot(
+    seeded_engine: SupplyEngine,
+) -> None:
+    """What-if spike simulation returns forecast, proposals, and deltas without mutation."""
+    before = seeded_engine.snapshot()
+    result = seeded_engine.simulate_spike("FAC-C", "MED-Z", extra_units_per_day=30, days=3)
+    after = seeded_engine.snapshot()
+
+    assert result.simulated_only is True
+    assert result.units_injected == 90
+    assert result.forecast.risk in {RiskLevel.CRITICAL, RiskLevel.HIGH, RiskLevel.MEDIUM}
+    assert result.kpi_deltas.items_at_risk_delta >= 0
+    assert isinstance(result.proposals, list)
+    assert after is before
+    assert after.version == before.version
+    assert after.summary == before.summary
+    assert after.forecasts == before.forecasts
+    assert after.proposals == before.proposals
+
+
 def test_repository_and_engine_error_guards(seeded_engine: SupplyEngine, sim_date) -> None:
     """Invalid operations raise explicit domain exceptions."""
     repo = InMemoryRepository(build_seed(sim_date))
+    repo.add_consumption("FAC-A", "MED-X", sim_date, 2)
     with pytest.raises(DomainValidationError):
         repo.add_consumption("FAC-A", "MED-X", sim_date, -1)
     with pytest.raises(NotFoundError):

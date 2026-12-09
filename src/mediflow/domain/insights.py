@@ -71,16 +71,15 @@ class DashboardSummary(_Model):
     data_version: int = Field(ge=1)
 
 
-class SpikeResult(_Model):
-    """What changed after a simulated demand surge."""
+class KpiDelta(_Model):
+    """Change in network-wide KPIs under a non-mutating what-if simulation."""
 
-    facility_id: str
-    medicine_id: str
-    units_injected: int = Field(ge=1)
-    days: int = Field(ge=1)
-    risk: RiskLevel
-    days_to_stockout: float | None = None
-    stockout_date: date | None = None
+    items_at_risk_delta: int
+    critical_items_delta: int
+    high_items_delta: int
+    stockouts_addressable_delta: int
+    wastage_avoided_units_delta: int
+    open_proposals_delta: int
 
 
 class HealthStatus(_Model):

@@ -12,6 +12,7 @@ from mediflow.domain.clock import Clock
 from mediflow.domain.exceptions import ConflictError, DomainValidationError, NotFoundError
 from mediflow.domain.models import (
     AuditEntry,
+    ConsumptionRecord,
     DashboardSummary,
     ExpiryAssessment,
     Facility,
@@ -19,6 +20,7 @@ from mediflow.domain.models import (
     InboundSource,
     Insight,
     ItemForecast,
+    KpiDelta,
     Medicine,
     ProcurementRecommendation,
     RiskLevel,
@@ -111,8 +113,14 @@ class SupplyEngine:
 
     def _compute_snapshot(self, version: int) -> NetworkSnapshot:
         """Run the five analytics services in dependency order."""
+        return self._build_snapshot(version, self._repo.list_consumption())
+
+    def _build_snapshot(
+        self, version: int, consumption: list[ConsumptionRecord]
+    ) -> NetworkSnapshot:
+        """Execute analytics services over explicit consumption records without mutating state."""
         inputs = self._load_snapshot_inputs()
-        forecasts = self._forecast_snapshot(inputs)
+        forecasts = self._forecast_snapshot(inputs, consumption)
         expiry = assess_expiry(
             ExpiryRequest(
                 inputs.facilities,
@@ -143,14 +151,16 @@ class SupplyEngine:
             inbound=self._repo.list_inbound(),
         )
 
-    def _forecast_snapshot(self, inputs: _SnapshotInputs) -> dict[tuple[str, str], ItemForecast]:
+    def _forecast_snapshot(
+        self, inputs: _SnapshotInputs, consumption: list[ConsumptionRecord]
+    ) -> dict[tuple[str, str], ItemForecast]:
         """Compute demand forecasts for all pairs in the snapshot."""
         return forecast_network(
             NetworkForecastInput(
                 inputs.facilities,
                 inputs.medicines,
                 inputs.batches,
-                self._repo.list_consumption(),
+                consumption,
                 inputs.as_of,
                 self._params.forecast,
             )
@@ -407,26 +417,63 @@ class SupplyEngine:
     def simulate_spike(
         self, facility_id: str, medicine_id: str, extra_units_per_day: int, days: int
     ) -> SpikeResult:
-        """Inject extra recent demand and recompute forecasts and recommendations."""
+        """Run a non-mutating what-if surge and return simulated forecast, proposals, and deltas."""
         if extra_units_per_day <= 0:
             raise DomainValidationError("extra_units_per_day must be positive.")
         if not 1 <= days <= MAX_SPIKE_DAYS:
             raise DomainValidationError(f"days must be between 1 and {MAX_SPIKE_DAYS}.")
         self._repo.get_facility(facility_id)
         self._repo.get_medicine(medicine_id)
-        as_of = self._clock.today()
-        for offset in range(1, days + 1):
-            self._repo.add_consumption(
-                facility_id, medicine_id, as_of - timedelta(days=offset), extra_units_per_day
-            )
-        fc = self.snapshot().forecasts[(facility_id, medicine_id)]
-        logger.info("Simulated spike on %s/%s -> risk=%s", facility_id, medicine_id, fc.risk.value)
+        baseline = self.snapshot()
+        overlaid = self._overlay_consumption((facility_id, medicine_id), extra_units_per_day, days)
+        sim_snap = self._build_snapshot(baseline.version, overlaid)
+        fc = sim_snap.forecasts[(facility_id, medicine_id)]
+        logger.info("What-if spike on %s/%s -> risk=%s", facility_id, medicine_id, fc.risk.value)
         return SpikeResult(
             facility_id=facility_id,
             medicine_id=medicine_id,
             units_injected=extra_units_per_day * days,
             days=days,
+            simulated_only=True,
             risk=fc.risk,
             days_to_stockout=fc.days_to_stockout,
             stockout_date=fc.stockout_date,
+            forecast=fc,
+            proposals=sim_snap.proposals,
+            kpi_deltas=_compute_kpi_deltas(baseline.summary, sim_snap.summary),
         )
+
+    def _overlay_consumption(
+        self, pair: tuple[str, str], extra_units_per_day: int, days: int
+    ) -> list[ConsumptionRecord]:
+        """Return a new consumption list with simulated spike demand overlaid."""
+        facility_id, medicine_id = pair
+        table: dict[tuple[str, str, date], int] = {
+            (r.facility_id, r.medicine_id, r.day): r.quantity for r in self._repo.list_consumption()
+        }
+        as_of = self._clock.today()
+        for offset in range(1, days + 1):
+            key = (facility_id, medicine_id, as_of - timedelta(days=offset))
+            table[key] = table.get(key, 0) + extra_units_per_day
+        rows = [
+            ConsumptionRecord(facility_id=f, medicine_id=m, day=d, quantity=q)
+            for (f, m, d), q in table.items()
+            if q > 0
+        ]
+        return sorted(rows, key=lambda row: (row.day, row.facility_id, row.medicine_id))
+
+
+def _compute_kpi_deltas(baseline: DashboardSummary, simulated: DashboardSummary) -> KpiDelta:
+    """Compute signed KPI differences between a simulated scenario and baseline."""
+    return KpiDelta(
+        items_at_risk_delta=simulated.items_at_risk - baseline.items_at_risk,
+        critical_items_delta=simulated.critical_items - baseline.critical_items,
+        high_items_delta=simulated.high_items - baseline.high_items,
+        stockouts_addressable_delta=(
+            simulated.stockouts_addressable - baseline.stockouts_addressable
+        ),
+        wastage_avoided_units_delta=(
+            simulated.wastage_avoided_units - baseline.wastage_avoided_units
+        ),
+        open_proposals_delta=simulated.open_proposals - baseline.open_proposals,
+    )

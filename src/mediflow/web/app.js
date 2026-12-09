@@ -51,6 +51,21 @@ function setupShowMore(prefix, limitKey, step, renderFn) {
   });
 }
 
+function formatSpikeFeedback(res) {
+  const cover = res.days_to_stockout !== null ? ` (${res.days_to_stockout.toFixed(1)}d cover)` : "";
+  const pairProps = (res.proposals || []).filter(
+    (p) => p.receiver_facility_id === res.facility_id && p.medicine_id === res.medicine_id
+  ).length;
+  const d = res.kpi_deltas || {};
+  const riskDelta = d.items_at_risk_delta >= 0 ? `+${d.items_at_risk_delta}` : `${d.items_at_risk_delta}`;
+  const propDelta = d.open_proposals_delta >= 0 ? `+${d.open_proposals_delta}` : `${d.open_proposals_delta}`;
+  return (
+    `Simulation only, live data unchanged: +${res.units_injected} units over ${res.days}d at ` +
+    `${res.facility_id} for ${res.medicine_id} -> ${res.risk}${cover}, ` +
+    `${pairProps} matching proposal(s) (KPI deltas: at-risk ${riskDelta}, proposals ${propDelta}).`
+  );
+}
+
 async function handleSpikeSubmit(event) {
   event.preventDefault();
   const feedback = byId("spike-feedback");
@@ -68,10 +83,8 @@ async function handleSpikeSubmit(event) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    const tail = res.days_to_stockout !== null ? ` (${res.days_to_stockout.toFixed(1)}d cover).` : ".";
-    feedback.textContent = `Injected +${res.units_injected} units over ${res.days}d at ${res.facility_id} for ${res.medicine_id}: new risk ${res.risk}${tail}`;
+    feedback.textContent = formatSpikeFeedback(res);
     announce(feedback.textContent);
-    await refreshAll();
   } catch (err) {
     feedback.textContent = `Simulation error: ${err.message}`;
     announce(feedback.textContent);
