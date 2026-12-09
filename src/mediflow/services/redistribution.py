@@ -24,7 +24,12 @@ from mediflow.services.redistribution_scoring import (
     score_candidate,
     usable_transfer_quantity,
 )
-from mediflow.services.utils import active_inbound_by_pair, estimate_transit_hours, haversine_km
+from mediflow.services.utils import (
+    active_inbound_by_pair,
+    cold_chain_transfer_allowed,
+    estimate_transit_hours,
+    haversine_km,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +74,7 @@ class _MatchCtx:
 
     pools: _DonorPools
     fac_map: dict[str, Facility]
+    med_map: dict[str, Medicine]
     rejected_pairs: set[str]
     clock: Clock
     limits: TransferLimits
@@ -79,7 +85,7 @@ def propose_transfers(req: TransferRequest) -> list[TransferProposal]:
     fac_map = {fac.id: fac for fac in req.facilities}
     med_map = {med.id: med for med in req.medicines}
     pools = _build_donor_pools(req)
-    ctx = _MatchCtx(pools, fac_map, req.rejected_pairs, req.clock, req.limits)
+    ctx = _MatchCtx(pools, fac_map, med_map, req.rejected_pairs, req.clock, req.limits)
     inbound_qty = active_inbound_by_pair(req.inbound, req.clock.today())
     heap = _build_receiver_heap(req.forecasts, inbound_qty, req.limits)
     proposals: list[TransferProposal] = []
@@ -101,6 +107,8 @@ def _match_receiver(
 ) -> list[TransferProposal]:
     """Allocate up to `max_trips` donor batches for one urgent receiver."""
     receiver_fac, medicine = pair
+    if medicine.cold_chain_required and not receiver_fac.cold_chain_capable:
+        return []
     created: list[TransferProposal] = []
     remaining_need = needed_qty
     for trip_idx in range(1, ctx.limits.max_trips + 1):
@@ -233,6 +241,9 @@ def _evaluate_batch(
     """Validate pool, distance, and rejection rules for one donor batch."""
     batch, receiver_fac = sites
     if batch.facility_id == receiver_fac.id:
+        return None
+    donor_fac = ctx.fac_map[batch.facility_id]
+    if not cold_chain_transfer_allowed(donor_fac, receiver_fac, ctx.med_map.get(batch.medicine_id)):
         return None
     avail_batch = ctx.pools.batch_rem.get(batch.id, 0)
     avail_donor = ctx.pools.donor_exportable.get((batch.facility_id, batch.medicine_id), 0)

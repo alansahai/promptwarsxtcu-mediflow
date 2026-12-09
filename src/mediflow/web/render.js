@@ -5,6 +5,8 @@ import {
   el,
   facilityLabel,
   fetchJson,
+  isColdChain,
+  makeColdChainBadge,
   makeRiskBadge,
   medicineLabel,
   state,
@@ -140,10 +142,18 @@ function buildProposalActionGroup(prop, onDecisionDone) {
   return group;
 }
 
+function appendMedicineCell(tr, medicineId, labelText) {
+  const td = el("td", "", labelText);
+  if (isColdChain(medicineId)) {
+    td.appendChild(makeColdChainBadge());
+  }
+  tr.appendChild(td);
+}
+
 function buildProposalRow(prop, onDecisionDone) {
   const tr = el("tr");
   tr.appendChild(el("td", "", prop.id));
-  tr.appendChild(el("td", "", `${prop.medicine_id} · ${medicineLabel(prop.medicine_id)}`));
+  appendMedicineCell(tr, prop.medicine_id, `${prop.medicine_id} · ${medicineLabel(prop.medicine_id)}`);
   tr.appendChild(el("td", "", `${prop.donor_facility_id} -> ${prop.receiver_facility_id} (${prop.distance_km.toFixed(1)} km)`));
   tr.appendChild(el("td", "", `${prop.quantity} units (${prop.batch_number})`));
   tr.appendChild(el("td", "", `Arr ${prop.arrival_date} / Exp ${prop.expiry_date}`));
@@ -222,7 +232,7 @@ function getSortedForecasts() {
 function buildForecastRow(item) {
   const tr = el("tr");
   tr.appendChild(el("td", "", facilityLabel(item.facility_id)));
-  tr.appendChild(el("td", "", medicineLabel(item.medicine_id)));
+  appendMedicineCell(tr, item.medicine_id, medicineLabel(item.medicine_id));
   tr.appendChild(el("td", "", String(item.usable_stock)));
   tr.appendChild(el("td", "", item.average_daily_demand.toFixed(2)));
   tr.appendChild(el("td", "", item.days_to_stockout === null ? "N/A" : `${item.days_to_stockout.toFixed(1)} d`));
@@ -279,7 +289,7 @@ export function renderExpiryTable() {
 function buildExpiryRow(item) {
   const tr = el("tr");
   tr.appendChild(el("td", "", item.facility_id));
-  tr.appendChild(el("td", "", `${item.medicine_id} · ${item.batch_number}`));
+  appendMedicineCell(tr, item.medicine_id, `${item.medicine_id} · ${item.batch_number}`);
   tr.appendChild(el("td", "", String(item.quantity)));
   tr.appendChild(el("td", "", `${item.expiry_date} (${item.days_to_expiry}d)`));
   tr.appendChild(el("td", "", String(item.at_risk_quantity)));
@@ -309,7 +319,7 @@ export function renderProcurementTable() {
 function buildProcurementRow(rec) {
   const tr = el("tr");
   tr.appendChild(el("td", "", rec.facility_id));
-  tr.appendChild(el("td", "", `${rec.medicine_id} · ${medicineLabel(rec.medicine_id)}`));
+  appendMedicineCell(tr, rec.medicine_id, `${rec.medicine_id} · ${medicineLabel(rec.medicine_id)}`);
   tr.appendChild(el("td", "", `${rec.net_position.toFixed(0)} / ${rec.reorder_point.toFixed(0)}`));
   tr.appendChild(el("td", "", String(rec.order_quantity)));
   tr.appendChild(el("td", "", rec.order_by));

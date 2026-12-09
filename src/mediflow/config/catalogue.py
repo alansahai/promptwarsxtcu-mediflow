@@ -14,6 +14,7 @@ class MedicineSpec:
     form: str
     unit_value: float
     lead_time_days: int
+    cold_chain_required: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +27,7 @@ class FacilitySpec:
     latitude: float
     longitude: float
     district: str
+    cold_chain_capable: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,11 +62,11 @@ ESSENTIAL_MEDICINES: tuple[MedicineSpec, ...] = (
     MedicineSpec("MED-PARA", "Paracetamol 500mg", "tablet", 2.0, 5),
     MedicineSpec("MED-AMOX", "Amoxicillin 500mg", "capsule", 8.0, 7),
     MedicineSpec("MED-ORS", "ORS (WHO formula)", "sachet", 3.0, 4),
-    MedicineSpec("MED-INSU", "Soluble insulin 100 IU/ml", "vial", 120.0, 14),
+    MedicineSpec("MED-INSU", "Soluble insulin 100 IU/ml", "vial", 120.0, 14, True),
     MedicineSpec("MED-METF", "Metformin 500mg", "tablet", 4.0, 6),
     MedicineSpec("MED-AMLO", "Amlodipine 5mg", "tablet", 5.0, 6),
     MedicineSpec("MED-SALB", "Salbutamol inhaler 100mcg", "inhaler", 35.0, 8),
-    MedicineSpec("MED-OXYT", "Oxytocin 10 IU/ml", "ampoule", 15.0, 5),
+    MedicineSpec("MED-OXYT", "Oxytocin 10 IU/ml", "ampoule", 15.0, 5, True),
     MedicineSpec("MED-ZINC", "Zinc sulfate 20mg", "tablet", 2.0, 4),
     MedicineSpec("MED-ARTA", "Artemether-lumefantrine", "tablet", 18.0, 10),
     MedicineSpec("MED-CIPR", "Ciprofloxacin 500mg", "tablet", 7.0, 7),
@@ -80,12 +82,12 @@ DEMO_FACILITIES: tuple[FacilitySpec, ...] = (
 GENERATED_FACILITIES: tuple[FacilitySpec, ...] = (
     FacilitySpec("FAC-04", "Cedar Hill Hospital", "HOSPITAL", 0.0, 0.0, "Cedar"),
     FacilitySpec("FAC-05", "Lakeside Primary Health Centre", "PHC", 0.0, 0.0, "Lakeside"),
-    FacilitySpec("FAC-06", "Old Market Pharmacy", "PHARMACY", 0.0, 0.0, "Market"),
+    FacilitySpec("FAC-06", "Old Market Pharmacy", "PHARMACY", 0.0, 0.0, "Market", False),
     FacilitySpec("FAC-07", "North Gate Hospital", "HOSPITAL", 0.0, 0.0, "North Gate"),
     FacilitySpec("FAC-08", "Riverbend Primary Health Centre", "PHC", 0.0, 0.0, "Riverbend"),
-    FacilitySpec("FAC-09", "Station Road Pharmacy", "PHARMACY", 0.0, 0.0, "Station"),
+    FacilitySpec("FAC-09", "Station Road Pharmacy", "PHARMACY", 0.0, 0.0, "Station", False),
     FacilitySpec("FAC-10", "Westfield Hospital", "HOSPITAL", 0.0, 0.0, "Westfield"),
-    FacilitySpec("FAC-11", "Greenbelt Primary Health Centre", "PHC", 0.0, 0.0, "Greenbelt"),
+    FacilitySpec("FAC-11", "Greenbelt Primary Health Centre", "PHC", 0.0, 0.0, "Greenbelt", False),
 )
 
 DEMO_BATCHES: tuple[BatchSpec, ...] = (

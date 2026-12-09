@@ -103,6 +103,24 @@ export function medicineLabel(id) {
 }
 
 /**
+ * Return whether a medicine requires 2-8C cold-chain storage.
+ * @param {string} id - Medicine identifier.
+ * @returns {boolean} True when cold-chain storage is required.
+ */
+export function isColdChain(id) {
+  const found = state.medicines.find((m) => m.id === id);
+  return Boolean(found?.cold_chain_required);
+}
+
+/**
+ * Build a text-labelled cold-chain badge (never colour-only).
+ * @returns {HTMLElement} Styled badge element.
+ */
+export function makeColdChainBadge() {
+  return el("span", "cold-chain-badge", "COLD 2-8C");
+}
+
+/**
  * Build a styled badge element containing an icon and risk text.
  * @param {string} risk - Risk level code.
  * @returns {HTMLElement} Styled badge element.

@@ -299,3 +299,20 @@ def test_stockouts_addressable_excludes_proposal_with_insufficient_lead_time_cov
         )
     )
     assert summary_with_proc.stockouts_addressable == 1
+
+
+def test_seed_cold_chain_flags_keep_demo_scenario_intact(sim_date) -> None:
+    """Insulin & Oxytocin require cold chain, 3 clinics lack it, and X/Y/Z stay non-cold."""
+    seed = build_seed(sim_date)
+    med_map = {m.id: m for m in seed.medicines}
+    fac_map = {f.id: f for f in seed.facilities}
+    assert med_map["MED-INSU"].cold_chain_required is True
+    assert med_map["MED-OXYT"].cold_chain_required is True
+    assert all(med_map[mid].cold_chain_required is False for mid in ("MED-X", "MED-Y", "MED-Z"))
+    assert fac_map["FAC-A"].cold_chain_capable is True
+    assert fac_map["FAC-B"].cold_chain_capable is True
+    assert [f.id for f in seed.facilities if not f.cold_chain_capable] == [
+        "FAC-06",
+        "FAC-09",
+        "FAC-11",
+    ]

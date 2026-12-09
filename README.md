@@ -67,6 +67,7 @@ See [docs/PROBLEM_ALIGNMENT.md](docs/PROBLEM_ALIGNMENT.md) for the feature-to-co
   - Transfer must arrive **strictly before** the receiver's `stockout_date`.
   - Remaining shelf life at arrival must exceed destination days needed to consume the transferred units.
   - Vehicle capacity cap `80` units/trip (max `3` trips per receiver-medicine pair); no double allocation of donor batches; rejected pairs are suppressed.
+  - **Cold-chain `2–8°C` compatibility:** Medicines with `cold_chain_required=True` (such as Insulin `MED-INSU` and Oxytocin `MED-OXYT`) may only transfer when **both** donor and receiver facilities have `cold_chain_capable=True`; blocked requests surface an explicit cold-chain explanation and UI `COLD 2-8C` badge.
 - **Score Formula (`0–100`):**
   $$\text{Score} = 100 \times (0.40 \cdot U + 0.25 \cdot E + 0.20 \cdot P + 0.15 \cdot F)$$
   where $U$ = receiver urgency, $E$ = donor batch proximity to expiry, $P$ = route proximity, and $F$ = fraction of need filled.
@@ -176,7 +177,7 @@ Each Python and frontend module owns a single responsibility:
 - `src/mediflow/data/repository.py` — Version-tracked in-memory repository (`InMemoryRepository`) with `RLock`.
 - `src/mediflow/data/seed.py` — Reproducible seeding entry point uniting the demo story and regional network.
 - `src/mediflow/data/seed_network.py` — Deterministic 90-day regional network history and batch generator.
-- `src/mediflow/services/utils.py` — Shared Haversine distance, transit-time, and active-inbound calculation helpers.
+- `src/mediflow/services/utils.py` — Shared Haversine distance, transit-time, cold-chain check, and active-inbound helpers.
 - `src/mediflow/services/forecast_math.py` — Hybrid WMA, damped OLS trend, weekday factor, and spike projection math.
 - `src/mediflow/services/forecasting.py` — Per-pair and network demand forecasting and stockout classification.
 - `src/mediflow/services/expiry.py` — Day-by-day FEFO batch consumption simulation and wastage risk assessment.
@@ -226,7 +227,7 @@ Code standards enforced across reviews:
 ### Known Limitations
 - State is held in an in-memory thread-safe repository and resets on process restart (no external database).
 - Transit times use great-circle Haversine distance (`45 km/h`, minimum `1.5h`) rather than live road routing.
-- No cold-chain temperature constraints (e.g., refrigerated vehicle filtering for insulin/oxytocin).
+- Cold-chain capability is modelled at facility level (assuming refrigerated vehicles are dispatched when both sites are cold-chain capable).
 - Single-trip point-to-point routing only (no multi-stop milk-run consolidation).
 
 ## Future Work

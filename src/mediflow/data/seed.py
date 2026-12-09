@@ -89,6 +89,7 @@ def _medicines() -> tuple[Medicine, ...]:
             form=spec.form,
             unit_value=spec.unit_value,
             lead_time_days=spec.lead_time_days,
+            cold_chain_required=spec.cold_chain_required,
         )
         for spec in (*DEMO_MEDICINES, *ESSENTIAL_MEDICINES)
     )
@@ -120,6 +121,7 @@ def _facility(
         latitude=spec.latitude if latitude is None else latitude,
         longitude=spec.longitude if longitude is None else longitude,
         district=spec.district,
+        cold_chain_capable=spec.cold_chain_capable,
     )
 
 

@@ -25,7 +25,7 @@ Running `SupplyEngine` over `build_seed(2026-12-06)` produces the following exac
 
 - **Network KPIs (`GET /api/v1/dashboard/summary`):**
   - `items_at_risk`: **`17`** (`4` `CRITICAL`, `13` `HIGH`)
-  - `stockouts_addressable`: **`17`**
+  - `stockouts_addressable`: **`16`** (`FAC-09` and `FAC-11` lack cold-chain capability for `MED-OXYT`; one stays unaddressed by transfers or procurement)
   - `wastage_avoided_units`: **`110`** (`wastage_avoided_value`: **`1157.0`**)
   - `open_proposals`: **`29`**
   - `facilities`: **`11`** (`FAC-A`, `FAC-B`, `FAC-C`, `FAC-04`..`FAC-11`), `medicines`: **`15`** (`MED-X`, `MED-Y`, `MED-Z` + 12 essential medicines), `data_version`: **`1`**
@@ -66,6 +66,5 @@ Running `SupplyEngine` over `build_seed(2026-12-06)` produces the following exac
 ### Known Limitations
 - Persistence uses a thread-safe in-memory repository (`InMemoryRepository`); state resets on process restart (no external SQL database).
 - Travel distance and transit times use Haversine great-circle distance (`45 km/h`, minimum `1.5h`) rather than live road-network routing.
-- Redistribution evaluates single-trip point-to-point lanes (`<= 3` trips per pair, `80` units/trip) without multi-stop milk-run consolidation.
-- No cold-chain refrigeration capability checks are enforced yet (tracked separately as upcoming enhancement).
+- Redistribution enforces cold-chain capability (`cold_chain_required` / `cold_chain_capable`) at facility level assuming refrigerated transit between capable sites, and evaluates single-trip point-to-point lanes (`<= 3` trips per pair, `80` units/trip) without multi-stop milk-run consolidation.
 - API routes do not enforce user authentication; the console targets an internal trusted demo evaluator session with strict input validation and rate limiting.

@@ -350,3 +350,66 @@ def test_explainer_falls_back_on_malformed_or_empty_gemini_json(
     )
     assert insight.explanation_source == "deterministic"
     assert "FAC-A" in insight.explanation
+
+
+def test_explain_surfaces_cold_chain_block_reason(sim_date, settings_factory) -> None:
+    """Missing 2-8C capability at receiver or donor surfaces a clear cold-chain block reason."""
+    fac_a, fac_b, _, fc, batches = _sample_inputs(sim_date)
+    cold_med = Medicine(
+        id="MED-INSU",
+        name="Soluble insulin 100 IU/ml",
+        form="vial",
+        unit_value=120.0,
+        lead_time_days=14,
+        cold_chain_required=True,
+    )
+    cold_fc = fc.model_copy(update={"medicine_id": "MED-INSU"})
+    peer_fc = fc.model_copy(
+        update={
+            "facility_id": "FAC-B",
+            "medicine_id": "MED-INSU",
+            "usable_stock": 80,
+            "average_daily_demand": 0.5,
+            "days_to_stockout": 160.0,
+            "risk": RiskLevel.LOW,
+        }
+    )
+
+    nocold_rx = fac_a.model_copy(update={"cold_chain_capable": False})
+    rx_insight = build_insight(
+        InsightRequest(
+            nocold_rx,
+            cold_med,
+            cold_fc,
+            {("FAC-A", "MED-INSU"): cold_fc, ("FAC-B", "MED-INSU"): peer_fc},
+            [nocold_rx, fac_b],
+            batches,
+            [],
+            None,
+            sim_date,
+            transfer_limits(),
+            settings_factory(),
+        )
+    )
+    assert rx_insight.block_reason is not None
+    assert "2-8C cold-chain storage" in rx_insight.block_reason
+    assert nocold_rx.id in rx_insight.block_reason
+
+    nocold_donor = fac_b.model_copy(update={"cold_chain_capable": False})
+    tx_insight = build_insight(
+        InsightRequest(
+            fac_a,
+            cold_med,
+            cold_fc,
+            {("FAC-A", "MED-INSU"): cold_fc, ("FAC-B", "MED-INSU"): peer_fc},
+            [fac_a, nocold_donor],
+            batches,
+            [],
+            None,
+            sim_date,
+            transfer_limits(),
+            settings_factory(),
+        )
+    )
+    assert tx_insight.block_reason is not None
+    assert "2-8C cold-chain capability" in tx_insight.block_reason

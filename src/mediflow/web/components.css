@@ -128,6 +128,19 @@ select {
 .pill-info { background: var(--accent-soft); color: var(--accent-strong); }
 .pill-neutral { background: var(--surface-alt); color: var(--text); border: 1px solid var(--border); }
 .pill-accent { background: var(--accent); color: #ffffff; }
+.cold-chain-badge {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.35rem;
+  padding: 0.1rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border: 1px solid var(--accent);
+  white-space: nowrap;
+}
 
 .risk-CRITICAL { background: var(--critical-bg); color: var(--critical); border: 1px solid var(--critical); }
 .risk-HIGH { background: var(--high-bg); color: var(--high); border: 1px solid var(--high); }

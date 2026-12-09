@@ -5,6 +5,7 @@ import {
   el,
   facilityLabel,
   fetchJson,
+  isColdChain,
   medicineLabel,
   state,
 } from "./api.js";
@@ -43,7 +44,8 @@ function closeDrawer() {
 function populateDrawer(insight) {
   byId("drawer-title").textContent =
     `${insight.facility_id} — ${medicineLabel(insight.medicine_id)}`;
-  byId("drawer-subtitle").textContent = facilityLabel(insight.facility_id);
+  const storageNote = isColdChain(insight.medicine_id) ? " · COLD 2-8C required" : "";
+  byId("drawer-subtitle").textContent = `${facilityLabel(insight.facility_id)}${storageNote}`;
   const riskBadge = byId("drawer-risk-badge");
   const meta = RISK_META[insight.risk] || { icon: "?", label: insight.risk };
   riskBadge.className = `risk-badge risk-${insight.risk}`;

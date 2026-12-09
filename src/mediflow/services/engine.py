@@ -121,6 +121,7 @@ class SupplyEngine:
                 inputs.as_of,
                 self._params.expiry,
                 self._params.transfer,
+                inputs.medicines,
             )
         )
         pending, merged = self._merge_proposals(inputs, forecasts)

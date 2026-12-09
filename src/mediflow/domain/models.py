@@ -71,6 +71,7 @@ class Facility(_Model):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     district: str = Field(min_length=2, max_length=40)
+    cold_chain_capable: bool = True
 
 
 class Medicine(_Model):
@@ -89,6 +90,7 @@ class Medicine(_Model):
     form: str = Field(min_length=2, max_length=40)
     unit_value: float = Field(ge=0)
     lead_time_days: int = Field(ge=1, le=60)
+    cold_chain_required: bool = False
 
 
 class StockBatch(_Model):

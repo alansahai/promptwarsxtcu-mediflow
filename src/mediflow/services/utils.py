@@ -5,10 +5,11 @@ from collections import defaultdict
 from datetime import date
 
 from mediflow.config import TransferLimits
-from mediflow.domain.models import Facility, InboundOrder
+from mediflow.domain.models import Facility, InboundOrder, Medicine
 
 __all__ = [
     "active_inbound_by_pair",
+    "cold_chain_transfer_allowed",
     "estimate_transit_hours",
     "haversine_km",
     "transit_days_between",
@@ -52,3 +53,12 @@ def transit_days_between(
     distance_km = haversine_km(origin, destination, limits.earth_radius_km)
     transit_hours = estimate_transit_hours(distance_km, limits)
     return distance_km, transit_hours / hours_per_day
+
+
+def cold_chain_transfer_allowed(
+    donor: Facility, receiver: Facility, medicine: Medicine | None
+) -> bool:
+    """Return True unless a cold-chain medicine involves a non-capable facility."""
+    if medicine is None or not medicine.cold_chain_required:
+        return True
+    return donor.cold_chain_capable and receiver.cold_chain_capable

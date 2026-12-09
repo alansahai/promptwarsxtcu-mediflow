@@ -514,3 +514,77 @@ def test_redistribution_allows_same_day_emergency_when_zero_stock(sim_date: date
         )
     )
     assert blocked == []
+
+
+def test_redistribution_enforces_cold_chain_capability_on_both_ends(sim_date: date) -> None:
+    """Cold-chain medicines only move when both donor and receiver support 2-8C storage."""
+    clock = FixedClock(sim_date, DEPARTURE_HOUR)
+    cold_med = Medicine(
+        id="MED-INSU",
+        name="Soluble insulin",
+        form="vial",
+        unit_value=120.0,
+        lead_time_days=10,
+        cold_chain_required=True,
+    )
+    batches = [
+        StockBatch(
+            id="B-A",
+            facility_id="FAC-A",
+            medicine_id="MED-INSU",
+            batch_number="LA",
+            quantity=2,
+            expiry_date=sim_date + timedelta(days=120),
+        ),
+        StockBatch(
+            id="B-B",
+            facility_id="FAC-B",
+            medicine_id="MED-INSU",
+            batch_number="LB",
+            quantity=80,
+            expiry_date=sim_date + timedelta(days=120),
+        ),
+    ]
+    forecasts = {
+        ("FAC-A", "MED-INSU"): _fc("FAC-A", "MED-INSU", 2, 1.5, sim_date),
+        ("FAC-B", "MED-INSU"): _fc("FAC-B", "MED-INSU", 80, 0.5, sim_date),
+    }
+
+    cap_a = _fac("FAC-A", 17.40, 78.50)
+    cap_b = _fac("FAC-B", 17.50, 78.50)
+    allowed = propose_transfers(
+        TransferRequest(
+            [cap_a, cap_b], [cold_med], batches, forecasts, [], set(), clock, transfer_limits()
+        )
+    )
+    assert len(allowed) == 1
+
+    nocold_a = cap_a.model_copy(update={"cold_chain_capable": False})
+    blocked_rx = propose_transfers(
+        TransferRequest(
+            [nocold_a, cap_b],
+            [cold_med],
+            batches,
+            forecasts,
+            [],
+            set(),
+            clock,
+            transfer_limits(),
+        )
+    )
+    assert blocked_rx == []
+
+    nocold_b = cap_b.model_copy(update={"cold_chain_capable": False})
+    blocked_tx = propose_transfers(
+        TransferRequest(
+            [cap_a, nocold_b],
+            [cold_med],
+            batches,
+            forecasts,
+            [],
+            set(),
+            clock,
+            transfer_limits(),
+        )
+    )
+    assert blocked_tx == []

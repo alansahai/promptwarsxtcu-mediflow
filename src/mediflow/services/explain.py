@@ -175,10 +175,20 @@ def _diagnose_transfer_block(req: InsightRequest, best_tx: TransferProposal | No
         return None
     if req.forecast.average_daily_demand <= req.limits.demand_epsilon:
         return "Demand is effectively zero; no replenishment transfer is warranted."
-    any_surplus, nearby_surplus = _scan_peer_surplus(req)
+    if req.medicine.cold_chain_required and not req.facility.cold_chain_capable:
+        return (
+            f"{req.medicine.name} requires 2-8C cold-chain storage, which "
+            f"{req.facility.name} ({req.facility.id}) does not support."
+        )
+    any_surplus, capable_nearby, cold_blocked = _scan_peer_surplus(req)
     if not any_surplus:
         return "No facility holds surplus above its own safety stock and lead-time reserve."
-    if not nearby_surplus:
+    if cold_blocked and not capable_nearby:
+        return (
+            f"Nearby surplus of {req.medicine.name} is at facilities without required "
+            "2-8C cold-chain capability."
+        )
+    if not capable_nearby:
         return (
             f"Surplus exists only beyond the {req.limits.max_distance_km:.0f} km "
             "maximum transfer distance."
@@ -186,25 +196,26 @@ def _diagnose_transfer_block(req: InsightRequest, best_tx: TransferProposal | No
     return "Nearby surplus could not arrive before stockout or lacked sufficient shelf life."
 
 
-def _scan_peer_surplus(req: InsightRequest) -> tuple[bool, bool]:
-    """Check whether any peer or nearby peer holds stock above lead-time demand."""
+def _scan_peer_surplus(req: InsightRequest) -> tuple[bool, bool, bool]:
+    """Check whether peers hold surplus, nearby cold-chain-capable peers, or blocked peers."""
     any_surplus = False
+    cold_blocked = False
     for peer in req.facilities:
         if peer.id == req.facility.id:
             continue
         peer_fc = req.all_forecasts.get((peer.id, req.medicine.id))
-        if peer_fc is None:
-            continue
-        min_keep = req.medicine.lead_time_days * peer_fc.average_daily_demand + 1
-        if peer_fc.usable_stock <= min_keep:
+        if peer_fc is None or peer_fc.usable_stock <= (
+            req.medicine.lead_time_days * peer_fc.average_daily_demand + 1
+        ):
             continue
         any_surplus = True
-        if (
-            haversine_km(peer, req.facility, req.limits.earth_radius_km)
-            <= req.limits.max_distance_km
-        ):
-            return True, True
-    return any_surplus, False
+        dist = haversine_km(peer, req.facility, req.limits.earth_radius_km)
+        if dist <= req.limits.max_distance_km:
+            if req.medicine.cold_chain_required and not peer.cold_chain_capable:
+                cold_blocked = True
+            else:
+                return True, True, cold_blocked
+    return any_surplus, False, cold_blocked
 
 
 def _build_drivers(req: InsightRequest, act: _ActionContext) -> list[str]:

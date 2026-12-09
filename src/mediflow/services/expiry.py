@@ -10,10 +10,11 @@ from mediflow.domain.models import (
     ExpiryAssessment,
     Facility,
     ItemForecast,
+    Medicine,
     RiskLevel,
     StockBatch,
 )
-from mediflow.services.utils import transit_days_between
+from mediflow.services.utils import cold_chain_transfer_allowed, transit_days_between
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +27,7 @@ class ExpiryRequest:
     as_of: date
     params: ExpiryParams
     limits: TransferLimits
+    medicines: list[Medicine] | tuple[Medicine, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +35,7 @@ class _ExpiryCtx:
     """Shared context passed through expiry-assessment helpers."""
 
     fac_map: dict[str, Facility]
+    med_map: dict[str, Medicine]
     as_of: date
     params: ExpiryParams
     limits: TransferLimits
@@ -40,7 +43,13 @@ class _ExpiryCtx:
 
 def assess_expiry(req: ExpiryRequest) -> list[ExpiryAssessment]:
     """Evaluate every non-empty batch for consumption before expiry."""
-    ctx = _ExpiryCtx({fac.id: fac for fac in req.facilities}, req.as_of, req.params, req.limits)
+    ctx = _ExpiryCtx(
+        {fac.id: fac for fac in req.facilities},
+        {med.id: med for med in req.medicines},
+        req.as_of,
+        req.params,
+        req.limits,
+    )
     grouped = _group_nonzero_batches(req.batches)
     forecasts_by_med = _index_forecasts_by_medicine(req.forecasts)
     assessments: list[ExpiryAssessment] = []
@@ -286,7 +295,9 @@ def _score_expiry_peer(
     ):
         return None
     dest = ctx.fac_map.get(candidate.facility_id)
-    if dest is None:
+    if dest is None or not cold_chain_transfer_allowed(
+        origin, dest, ctx.med_map.get(candidate.medicine_id)
+    ):
         return None
     dist, transit_days = transit_days_between(origin, dest, ctx.limits, ctx.params.hours_per_day)
     if (
